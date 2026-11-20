@@ -43,6 +43,23 @@ import {
   Radio,
   Layers
 } from 'lucide-react';
+import {
+  AMBIENT_TEMP_C,
+  CONTROL_PIN,
+  DEFAULT_THRESHOLDS,
+  MQTT_BROKER_URL,
+  MQTT_TOPIC_CONTROL,
+  MQTT_TOPIC_HISTORY,
+  MQTT_TOPIC_TELEMETRY,
+  Thresholds,
+  WEB_DEVICE_ID,
+  WEB_SOURCE,
+  WOKWI_FRESH_MS
+} from './config';
+import { HistoryPayload, HistorySource, parseHistoryPayload } from './types/iot';
+import DoorTempGauge from './components/DoorTempGauge';
+import ThresholdPanel from './components/ThresholdPanel';
+import HistoryPanel from './components/HistoryPanel';
 
 // ============================================================================
 // 1. TYPES & IOT CONTROL LOGIC
@@ -51,6 +68,7 @@ import {
 export interface TelemetryPoint {
   time: string;
   temperature: number;
+  tempDoor: number;
   humidity: number;
   coolingNum: number;
   buzzerNum: number;
@@ -68,18 +86,19 @@ export interface MqttLogMessage {
 export type CameraPreset = 'overview' | 'display' | 'interior' | 'angled';
 
 /**
- * CORE IoT CONTROL LOGIC (Strictly follows project specification):
- * - T <= 0°C       -> Cooling: OFF | Buzzer: OFF
- * - 0°C < T <= 7°C -> Cooling: ON  | Buzzer: OFF
- * - T > 7°C        -> Cooling: ON  | Buzzer: ON  (HIGH TEMPERATURE – COOLING INEFFECTIVE)
+ * CORE IoT CONTROL LOGIC (ngưỡng cao lấy từ firmware, mặc định 7°C):
+ * - T <= 0°C              -> Cooling: OFF | Buzzer: OFF
+ * - 0°C < T <= tempHigh   -> Cooling: ON  | Buzzer: OFF
+ * - T > tempHigh          -> Cooling: ON  | Buzzer: ON  (HIGH TEMPERATURE – COOLING INEFFECTIVE)
  */
-export function computeIoTState(temp: number): {
+export function computeIoTState(temp: number, tempHigh: number = DEFAULT_THRESHOLDS.tempHigh): {
   cooling: boolean;
   buzzer: boolean;
   zone: 'FREEZE_STOP' | 'OPTIMAL_COOL' | 'HIGH_TEMP_ALARM';
   statusLabel: string;
 } {
   const t = Number(temp.toFixed(2));
+  const hi = Number(tempHigh.toFixed(1));
   if (t <= 0) {
     return {
       cooling: false,
@@ -87,15 +106,15 @@ export function computeIoTState(temp: number): {
       zone: 'FREEZE_STOP',
       statusLabel: 'TARGET REACHED (T ≤ 0°C) – COOLING STANDBY'
     };
-  } else if (t <= 7) {
+  } else if (t <= hi) {
     return {
       cooling: true,
       buzzer: false,
       zone: 'OPTIMAL_COOL',
-      statusLabel: 'NORMAL COOLING ACTIVE (0°C < T ≤ 7°C)'
+      statusLabel: `NORMAL COOLING ACTIVE (0°C < T ≤ ${hi}°C)`
     };
   } else {
-    // T > 7°C: Cooling MUST remain ON while Buzzer turns ON
+    // T > tempHigh: Cooling MUST remain ON while Buzzer turns ON
     return {
       cooling: true,
       buzzer: true,
@@ -105,12 +124,32 @@ export function computeIoTState(temp: number): {
   }
 }
 
+// Trạng thái mạch Wokwi nhận được qua MQTT (source:"wokwi")
+export interface WokwiLink {
+  at: number;
+  alarm: string;
+  buzzer: boolean;
+  acked: boolean;
+  sealSuspectSec: number;
+  tempDoorSource: string;
+  dataSource: string;
+}
+
+export interface CmdStatus {
+  text: string;
+  at: number;
+}
+
+export const isWokwiFresh = (link: WokwiLink | null): link is WokwiLink =>
+  Boolean(link) && Date.now() - (link as WokwiLink).at < WOKWI_FRESH_MS;
+
 // ============================================================================
 // 2. ZUSTAND STATE STORE
 // ============================================================================
 
 interface SmartFridgeStore {
   temperature: number;
+  tempDoor: number;
   humidity: number;
   ambientTemp: number;
   doorLeftOpen: boolean;
@@ -121,6 +160,18 @@ interface SmartFridgeStore {
   buzzer: boolean;
   zone: 'FREEZE_STOP' | 'OPTIMAL_COOL' | 'HIGH_TEMP_ALARM';
   statusLabel: string;
+  thresholds: Thresholds;
+  thresholdsFrom: 'default' | 'wokwi';
+  thresholdsAt: number;
+  sealFaultSim: boolean;
+  sealSuspectSec: number;
+  sealLeakLocal: boolean;
+  sealLeak: boolean;
+  wokwiLink: WokwiLink | null;
+  cmdStatus: CmdStatus | null;
+  remoteHistory: HistoryPayload | null;
+  historySource: HistorySource | null;
+  historyAt: number;
   audioAllowed: boolean;
   autoPhysics: boolean;
   faultSimulation: boolean;
@@ -130,16 +181,21 @@ interface SmartFridgeStore {
   mqttBrokerUrl: string;
   mqttTopicSub: string;
   mqttTopicPub: string;
+  mqttTopicHistory: string;
   mqttClientId: string;
   history: TelemetryPoint[];
   mqttLogs: MqttLogMessage[];
   setTemperature: (temp: number) => void;
+  setTempDoor: (temp: number) => void;
   setHumidity: (hum: number) => void;
   toggleLeftDoor: () => void;
   toggleRightDoor: () => void;
   setDoors: (left: boolean, right: boolean) => void;
   tickDoorTimer: () => void;
   triggerDoorTimeoutTest: () => void;
+  setSealFaultSim: (enabled: boolean) => void;
+  applyWokwiTelemetry: (data: Record<string, unknown>, retained: boolean) => void;
+  setRemoteHistory: (payload: HistoryPayload, source: HistorySource) => void;
   setAudioAllowed: (allowed: boolean) => void;
   setAutoPhysics: (enabled: boolean) => void;
   setFaultSimulation: (enabled: boolean) => void;
@@ -166,6 +222,7 @@ const generateInitialHistory = (): TelemetryPoint[] => {
     samples.push({
       time: ts.toLocaleTimeString('vi-VN', { hour12: false }),
       temperature: t,
+      tempDoor: Number((t + 0.8).toFixed(1)),
       humidity: 62 + (i % 3),
       coolingNum: st.cooling ? 1 : 0,
       buzzerNum: st.buzzer ? 1 : 0,
@@ -175,10 +232,33 @@ const generateInitialHistory = (): TelemetryPoint[] => {
   return samples;
 };
 
+type FridgeState = SmartFridgeStore;
+
+// Buzzer hiệu lực: khi mạch Wokwi đang online thì nghe theo mạch (đã tính ACK),
+// ngược lại tính tại trang: quá nhiệt || cửa mở quá lâu || gioăng hở.
+const effectiveBuzzer = (s: FridgeState, temp: number, doorTimeout: boolean, sealLeak: boolean): boolean => {
+  if (isWokwiFresh(s.wokwiLink)) return s.wokwiLink.buzzer;
+  return computeIoTState(temp, s.thresholds.tempHigh).buzzer || doorTimeout || sealLeak;
+};
+
+const effectiveSealLeak = (s: FridgeState, sealLeakLocal: boolean): boolean => {
+  if (isWokwiFresh(s.wokwiLink)) return s.wokwiLink.alarm === 'DOOR_SEAL_LEAK';
+  return sealLeakLocal;
+};
+
+const SEAL_HYST_C = 0.5; // giống firmware
+
+const numOr = (v: unknown, fallback: number): number => {
+  if (v === null || v === undefined || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
 export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
   temperature: initialTemp,
+  tempDoor: Number((initialTemp + 0.8).toFixed(1)),
   humidity: 63,
-  ambientTemp: 26.5,
+  ambientTemp: AMBIENT_TEMP_C,
   doorLeftOpen: false,
   doorRightOpen: false,
   doorOpenSeconds: 0,
@@ -187,16 +267,29 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
   buzzer: initialEval.buzzer,
   zone: initialEval.zone,
   statusLabel: initialEval.statusLabel,
+  thresholds: { ...DEFAULT_THRESHOLDS },
+  thresholdsFrom: 'default',
+  thresholdsAt: 0,
+  sealFaultSim: false,
+  sealSuspectSec: 0,
+  sealLeakLocal: false,
+  sealLeak: false,
+  wokwiLink: null,
+  cmdStatus: null,
+  remoteHistory: null,
+  historySource: null,
+  historyAt: 0,
   audioAllowed: false,
   autoPhysics: false,
   faultSimulation: false,
   cameraPreset: 'overview',
   focusTrigger: 0,
-  mqttStatus: 'SIMULATED',
-  mqttBrokerUrl: 'wss://broker.emqx.io:8084/mqtt',
-  mqttTopicSub: 'iot/smartfridge/esp32/telemetry',
-  mqttTopicPub: 'iot/smartfridge/esp32/control',
-  mqttClientId: `web_sim_${Math.random().toString(16).slice(2, 8)}`,
+  mqttStatus: 'CONNECTING',
+  mqttBrokerUrl: MQTT_BROKER_URL,
+  mqttTopicSub: MQTT_TOPIC_TELEMETRY,
+  mqttTopicPub: MQTT_TOPIC_CONTROL,
+  mqttTopicHistory: MQTT_TOPIC_HISTORY,
+  mqttClientId: `web_sim_${Math.random().toString(16).slice(2, 10)}`,
   history: generateInitialHistory(),
   mqttLogs: [
     {
@@ -204,20 +297,27 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
       time: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
       dir: 'SYS',
       topic: 'system/init',
-      payload: 'Khởi tạo hệ thống mô phỏng Tủ lạnh Thông minh IoT (Chế độ: ESP32 Simulator Loopback)'
+      payload: 'Khởi tạo trang 3D – tự động kết nối MQTT broker khi tải trang.'
     }
   ],
 
   setTemperature: (temp: number) => {
     const clamped = Math.max(-8, Math.min(18, Number(temp.toFixed(1))));
-    const st = computeIoTState(clamped);
-    set((s) => ({
-      temperature: clamped,
-      cooling: st.cooling,
-      buzzer: st.buzzer || s.doorTimeoutAlarm,
-      zone: st.zone,
-      statusLabel: st.statusLabel
-    }));
+    set((s) => {
+      const st = computeIoTState(clamped, s.thresholds.tempHigh);
+      return {
+        temperature: clamped,
+        cooling: st.cooling,
+        buzzer: effectiveBuzzer(s, clamped, s.doorTimeoutAlarm, s.sealLeak),
+        zone: st.zone,
+        statusLabel: st.statusLabel
+      };
+    });
+  },
+
+  setTempDoor: (temp: number) => {
+    const clamped = Math.max(-10, Math.min(40, Number(temp.toFixed(1))));
+    set({ tempDoor: clamped });
   },
 
   setHumidity: (hum: number) => {
@@ -225,77 +325,123 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
     set({ humidity: clamped });
   },
 
-  toggleLeftDoor: () =>
-    set((s) => {
-      const nextLeft = !s.doorLeftOpen;
-      const anyOpen = nextLeft || s.doorRightOpen;
-      const tempEval = computeIoTState(s.temperature);
-      return {
-        doorLeftOpen: nextLeft,
-        doorOpenSeconds: anyOpen ? s.doorOpenSeconds : 0,
-        doorTimeoutAlarm: anyOpen ? s.doorTimeoutAlarm : false,
-        buzzer: tempEval.buzzer || (anyOpen ? s.doorTimeoutAlarm : false)
-      };
-    }),
+  toggleLeftDoor: () => get().setDoors(!get().doorLeftOpen, get().doorRightOpen),
 
-  toggleRightDoor: () =>
-    set((s) => {
-      const nextRight = !s.doorRightOpen;
-      const anyOpen = s.doorLeftOpen || nextRight;
-      const tempEval = computeIoTState(s.temperature);
-      return {
-        doorRightOpen: nextRight,
-        doorOpenSeconds: anyOpen ? s.doorOpenSeconds : 0,
-        doorTimeoutAlarm: anyOpen ? s.doorTimeoutAlarm : false,
-        buzzer: tempEval.buzzer || (anyOpen ? s.doorTimeoutAlarm : false)
-      };
-    }),
+  toggleRightDoor: () => get().setDoors(get().doorLeftOpen, !get().doorRightOpen),
 
   setDoors: (left: boolean, right: boolean) =>
     set((s) => {
       const anyOpen = left || right;
-      const tempEval = computeIoTState(s.temperature);
+      const doorTimeout = anyOpen ? s.doorTimeoutAlarm : false;
+      // Mở cửa thì không còn xét "gioăng hở" (chỉ xét khi cửa đóng)
+      const sealLeakLocal = anyOpen ? false : s.sealLeakLocal;
+      const sealLeak = effectiveSealLeak(s, sealLeakLocal);
       return {
         doorLeftOpen: left,
         doorRightOpen: right,
         doorOpenSeconds: anyOpen ? s.doorOpenSeconds : 0,
-        doorTimeoutAlarm: anyOpen ? s.doorTimeoutAlarm : false,
-        buzzer: tempEval.buzzer || (anyOpen ? s.doorTimeoutAlarm : false)
+        doorTimeoutAlarm: doorTimeout,
+        sealSuspectSec: anyOpen ? 0 : s.sealSuspectSec,
+        sealLeakLocal,
+        sealLeak,
+        buzzer: effectiveBuzzer(s, s.temperature, doorTimeout, sealLeak)
       };
     }),
 
+  // Chạy mỗi giây: đếm thời gian mở cửa + phát hiện gioăng hở (giống firmware)
   tickDoorTimer: () =>
     set((s) => {
       const anyOpen = s.doorLeftOpen || s.doorRightOpen;
-      const tempEval = computeIoTState(s.temperature);
-      if (!anyOpen) {
-        if (s.doorOpenSeconds === 0 && !s.doorTimeoutAlarm) return {};
-        return {
-          doorOpenSeconds: 0,
-          doorTimeoutAlarm: false,
-          buzzer: tempEval.buzzer
-        };
+      const th = s.thresholds;
+      const doorOpenSeconds = anyOpen ? s.doorOpenSeconds + 1 : 0;
+      const doorTimeoutAlarm = anyOpen && doorOpenSeconds > th.doorOpenSec;
+
+      const delta = s.tempDoor - s.temperature;
+      const limit = s.sealLeakLocal ? th.sealDelta - SEAL_HYST_C : th.sealDelta;
+      const suspect = !anyOpen && delta > limit;
+      const sealSuspectSec = suspect ? s.sealSuspectSec + 1 : 0;
+      const sealLeakLocal = suspect && sealSuspectSec >= th.sealLeakSec;
+      const sealLeak = effectiveSealLeak(s, sealLeakLocal);
+      const buzzer = effectiveBuzzer(s, s.temperature, doorTimeoutAlarm, sealLeak);
+
+      if (
+        doorOpenSeconds === s.doorOpenSeconds &&
+        doorTimeoutAlarm === s.doorTimeoutAlarm &&
+        sealSuspectSec === s.sealSuspectSec &&
+        sealLeakLocal === s.sealLeakLocal &&
+        sealLeak === s.sealLeak &&
+        buzzer === s.buzzer
+      ) {
+        return {};
       }
-      const nextSec = s.doorOpenSeconds + 1;
-      const isTimeout = nextSec > 15;
-      return {
-        doorOpenSeconds: nextSec,
-        doorTimeoutAlarm: isTimeout,
-        buzzer: tempEval.buzzer || isTimeout
-      };
+      return { doorOpenSeconds, doorTimeoutAlarm, sealSuspectSec, sealLeakLocal, sealLeak, buzzer };
     }),
 
   triggerDoorTimeoutTest: () =>
     set((s) => {
-      const tempEval = computeIoTState(s.temperature);
+      const tempEval = computeIoTState(s.temperature, s.thresholds.tempHigh);
       return {
         doorLeftOpen: true,
-        doorOpenSeconds: 16,
+        doorOpenSeconds: s.thresholds.doorOpenSec + 1,
         doorTimeoutAlarm: true,
         buzzer: true,
         cooling: tempEval.cooling
       };
     }),
+
+  setSealFaultSim: (sealFaultSim: boolean) =>
+    set((s) => ({
+      sealFaultSim,
+      // Bật giả lập gioăng hỏng thì tự đóng cửa để thấy hiệu ứng
+      ...(sealFaultSim ? { doorLeftOpen: false, doorRightOpen: false, doorOpenSeconds: 0, doorTimeoutAlarm: false } : {}),
+      sealSuspectSec: sealFaultSim ? s.sealSuspectSec : 0
+    })),
+
+  // Đọc alarm / thresholds / cmdStatus từ bản tin của mạch Wokwi
+  applyWokwiTelemetry: (data: Record<string, unknown>, retained: boolean) =>
+    set((s) => {
+      const patch: Partial<FridgeState> = {};
+      const thRaw = data.thresholds;
+      if (thRaw && typeof thRaw === 'object') {
+        const r = thRaw as Record<string, unknown>;
+        patch.thresholds = {
+          tempHigh: numOr(r.tempHigh, s.thresholds.tempHigh),
+          sealDelta: numOr(r.sealDelta, s.thresholds.sealDelta),
+          doorOpenSec: numOr(r.doorOpenSec, s.thresholds.doorOpenSec),
+          sealLeakSec: numOr(r.sealLeakSec, s.thresholds.sealLeakSec)
+        };
+        patch.thresholdsFrom = 'wokwi';
+        patch.thresholdsAt = Date.now();
+      }
+      if (!retained && typeof data.cmdStatus === 'string' && data.cmdStatus.trim() !== '') {
+        patch.cmdStatus = { text: data.cmdStatus.trim(), at: Date.now() };
+      }
+      if (!retained) {
+        patch.wokwiLink = {
+          at: Date.now(),
+          alarm: typeof data.alarm === 'string' ? data.alarm : 'NONE',
+          buzzer: data.buzzer === 'ON' || data.buzzer === true,
+          acked: data.alarm_acknowledged === true,
+          sealSuspectSec: numOr(data.sealSuspectSec, 0),
+          tempDoorSource: typeof data.tempDoorSource === 'string' ? data.tempDoorSource : 'none',
+          dataSource: typeof data.dataSource === 'string' ? data.dataSource : 'wokwi'
+        };
+      }
+      const next = { ...s, ...patch } as FridgeState;
+      const sealLeak = effectiveSealLeak(next, next.sealLeakLocal);
+      const st = computeIoTState(next.temperature, next.thresholds.tempHigh);
+      return {
+        ...patch,
+        sealLeak,
+        cooling: st.cooling,
+        zone: st.zone,
+        statusLabel: st.statusLabel,
+        buzzer: effectiveBuzzer(next, next.temperature, next.doorTimeoutAlarm, sealLeak)
+      };
+    }),
+
+  setRemoteHistory: (remoteHistory: HistoryPayload, historySource: HistorySource) =>
+    set({ remoteHistory, historySource, historyAt: Date.now() }),
 
   setAudioAllowed: (audioAllowed: boolean) => set({ audioAllowed }),
   setAutoPhysics: (autoPhysics: boolean) => set({ autoPhysics }),
@@ -325,13 +471,14 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
     const state = get();
     const t = overrideTemp !== undefined ? overrideTemp : state.temperature;
     const h = overrideHum !== undefined ? overrideHum : state.humidity;
-    const st = computeIoTState(t);
+    const st = computeIoTState(t, state.thresholds.tempHigh);
     const point: TelemetryPoint = {
       time: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
       temperature: Number(t.toFixed(1)),
+      tempDoor: Number(state.tempDoor.toFixed(1)),
       humidity: Math.round(h),
       coolingNum: st.cooling ? 1 : 0,
-      buzzerNum: st.buzzer ? 1 : 0,
+      buzzerNum: state.buzzer ? 1 : 0,
       zone: st.zone
     };
     set({
@@ -382,6 +529,10 @@ const ThreeSmartFridgeViewport: React.FC = () => {
     cooling,
     buzzer,
     mqttStatus,
+    tempDoor,
+    sealLeak,
+    sealSuspectSec,
+    thresholds,
     cameraPreset,
     focusTrigger,
     toggleLeftDoor,
@@ -400,6 +551,10 @@ const ThreeSmartFridgeViewport: React.FC = () => {
     cooling,
     buzzer,
     mqttStatus,
+    tempDoor,
+    sealLeak,
+    sealSuspectSec,
+    thresholds,
     cameraPreset,
     focusTrigger
   });
@@ -415,6 +570,10 @@ const ThreeSmartFridgeViewport: React.FC = () => {
       cooling,
       buzzer,
       mqttStatus,
+      tempDoor,
+      sealLeak,
+      sealSuspectSec,
+      thresholds,
       cameraPreset,
       focusTrigger
     };
@@ -428,6 +587,10 @@ const ThreeSmartFridgeViewport: React.FC = () => {
     cooling,
     buzzer,
     mqttStatus,
+    tempDoor,
+    sealLeak,
+    sealSuspectSec,
+    thresholds,
     cameraPreset,
     focusTrigger
   ]);
@@ -654,7 +817,9 @@ const ThreeSmartFridgeViewport: React.FC = () => {
     const gasketMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
       roughness: 0.85,
-      metalness: 0.05
+      metalness: 0.05,
+      emissive: 0x000000,
+      emissiveIntensity: 0
     });
     const chromeMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
@@ -1102,6 +1267,66 @@ const ThreeSmartFridgeViewport: React.FC = () => {
     rightGasket.userData = { interactable: 'rightDoor' };
     rightDoorPivot.add(rightGasket);
 
+    // 10b. HIỆU ỨNG GIOĂNG HỞ: viền phát sáng quanh mặt trước 2 cánh + hạt khí ấm thoát ra ở khe cửa
+    const sealOutlineMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false
+    });
+    const buildSealOutline = (pivot: any, xMin: number, xMax: number) => {
+      const group = new THREE.Group();
+      const t = 0.014;
+      const z = doorDepth + 0.004;
+      const w = xMax - xMin;
+      const cx = (xMin + xMax) / 2;
+      const top = new THREE.Mesh(new THREE.BoxGeometry(w, t, 0.004), sealOutlineMat);
+      top.position.set(cx, doorHeight / 2 - t / 2, z);
+      const bottom = new THREE.Mesh(new THREE.BoxGeometry(w, t, 0.004), sealOutlineMat);
+      bottom.position.set(cx, -doorHeight / 2 + t / 2, z);
+      const left = new THREE.Mesh(new THREE.BoxGeometry(t, doorHeight, 0.004), sealOutlineMat);
+      left.position.set(xMin + t / 2, 0, z);
+      const right = new THREE.Mesh(new THREE.BoxGeometry(t, doorHeight, 0.004), sealOutlineMat);
+      right.position.set(xMax - t / 2, 0, z);
+      group.add(top, bottom, left, right);
+      group.visible = false;
+      pivot.add(group);
+      return group;
+    };
+    const leftSealOutline = buildSealOutline(leftDoorPivot, 0, doorWidth);
+    const rightSealOutline = buildSealOutline(rightDoorPivot, -doorWidth, 0);
+
+    const leakCount = 90;
+    const leakGeo = new THREE.BufferGeometry();
+    const leakPositions = new Float32Array(leakCount * 3);
+    const leakSpeeds = new Float32Array(leakCount);
+    const leakBaseZ = fDepth / 2 + doorDepth + 0.01;
+    const resetLeakParticle = (i: number, randomZ: boolean) => {
+      // phần lớn ở khe giữa 2 cánh, một ít ở mép trên/dưới
+      const r = Math.random();
+      if (r < 0.7) {
+        leakPositions[i * 3] = (Math.random() - 0.5) * 0.05;
+        leakPositions[i * 3 + 1] = 0.12 + Math.random() * 1.66;
+      } else {
+        leakPositions[i * 3] = (Math.random() - 0.5) * 0.95;
+        leakPositions[i * 3 + 1] = r < 0.85 ? 1.8 : 0.1;
+      }
+      leakPositions[i * 3 + 2] = leakBaseZ + (randomZ ? Math.random() * 0.35 : 0);
+      leakSpeeds[i] = 0.12 + Math.random() * 0.22;
+    };
+    for (let i = 0; i < leakCount; i++) resetLeakParticle(i, true);
+    leakGeo.setAttribute('position', new THREE.BufferAttribute(leakPositions, 3));
+    const leakMat = new THREE.PointsMaterial({
+      color: 0xfb923c,
+      size: 0.042,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false
+    });
+    const warmLeakParticles = new THREE.Points(leakGeo, leakMat);
+    warmLeakParticles.visible = false;
+    fridgeGroup.add(warmLeakParticles);
+
     // Right Door Interior Bins
     [-0.42, 0.05, 0.48].forEach((by) => {
       const bin = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.09, 0.11), glassShelfMat);
@@ -1142,7 +1367,11 @@ const ThreeSmartFridgeViewport: React.FC = () => {
       isDoorOpen: boolean,
       doorSec: number,
       isDoorTimeout: boolean,
-      mqttStat: string
+      mqttStat: string,
+      doorTempVal: number,
+      isSealLeak: boolean,
+      sealSec: number,
+      th: Thresholds
     ) => {
       const ctx = displayCtx;
       ctx.clearRect(0, 0, 320, 480);
@@ -1178,9 +1407,15 @@ const ThreeSmartFridgeViewport: React.FC = () => {
       const tempText = `${tempVal > 0 ? '+' : ''}${tempVal.toFixed(1)}°C`;
       ctx.fillText(tempText, 160, 165);
 
-      ctx.fillStyle = '#64748b';
-      ctx.font = 'bold 14px Inter, sans-serif';
-      ctx.fillText(`HUMIDITY: ${humVal}% RH`, 160, 198);
+      // Dòng nhiệt độ cửa + chênh lệch (cảm biến DS18B20 thứ 2 ở gioăng cửa)
+      const dDelta = doorTempVal - tempVal;
+      ctx.fillStyle = isSealLeak ? '#fb923c' : sealSec > 0 ? '#fbbf24' : '#94a3b8';
+      ctx.font = 'bold 15px monospace';
+      ctx.fillText(
+        `CỬA ${doorTempVal > 0 ? '+' : ''}${doorTempVal.toFixed(1)}°C  Δ${dDelta >= 0 ? '+' : ''}${dDelta.toFixed(1)}  ${humVal}%RH`,
+        160,
+        200
+      );
 
       // Divider
       ctx.strokeStyle = '#1e293b';
@@ -1219,18 +1454,26 @@ const ThreeSmartFridgeViewport: React.FC = () => {
 
       // Footer warning if Buzzer ON (High Temp or Door Open > 15s)
       ctx.textAlign = 'center';
-      if (isDoorTimeout && tempVal > 7) {
+      if (isDoorTimeout && tempVal > th.tempHigh) {
         ctx.fillStyle = '#ef4444';
         ctx.font = 'bold 12px monospace';
-        ctx.fillText('! HIGH TEMP & DOOR > 15s ALARM !', 160, 452);
+        ctx.fillText(`! HIGH TEMP & DOOR > ${th.doorOpenSec}s ALARM !`, 160, 452);
+      } else if (isSealLeak) {
+        ctx.fillStyle = '#fb923c';
+        ctx.font = 'bold 13px monospace';
+        ctx.fillText('! SEAL LEAK - CHECK GASKET !', 160, 452);
       } else if (isDoorTimeout) {
         ctx.fillStyle = '#ef4444';
         ctx.font = 'bold 13px monospace';
-        ctx.fillText('! DOOR OPEN > 15s - CLOSE DOOR !', 160, 452);
+        ctx.fillText(`! DOOR OPEN > ${th.doorOpenSec}s - CLOSE DOOR !`, 160, 452);
       } else if (isBuzzer) {
         ctx.fillStyle = '#ef4444';
         ctx.font = 'bold 13px monospace';
         ctx.fillText('! HIGH TEMP - COOLING INEFFECTIVE !', 160, 452);
+      } else if (sealSec > 0) {
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = 'bold 12px monospace';
+        ctx.fillText(`SEAL CHECK ${sealSec}s / ${th.sealLeakSec}s`, 160, 452);
       } else {
         ctx.fillStyle = '#38bdf8';
         ctx.font = '12px monospace';
@@ -1264,7 +1507,11 @@ const ThreeSmartFridgeViewport: React.FC = () => {
       liveStateRef.current.doorLeftOpen || liveStateRef.current.doorRightOpen,
       liveStateRef.current.doorOpenSeconds,
       liveStateRef.current.doorTimeoutAlarm,
-      liveStateRef.current.mqttStatus
+      liveStateRef.current.mqttStatus,
+      liveStateRef.current.tempDoor,
+      liveStateRef.current.sealLeak,
+      liveStateRef.current.sealSuspectSec,
+      liveStateRef.current.thresholds
     );
 
     // 12. CAMERA CONTROLS (Smooth Damped Orbit, Angle Limits, Zoom, Double-Click Focus)
@@ -1530,8 +1777,46 @@ const ThreeSmartFridgeViewport: React.FC = () => {
         alarmBeaconLight.intensity = 0;
       }
 
+      // Hiệu ứng gioăng hở: viền cam nhấp nháy + gioăng phát sáng + hạt khí ấm thoát ra khe cửa.
+      // Đang "nghi ngờ" (Δ vượt ngưỡng nhưng chưa đủ thời gian) thì viền vàng mờ.
+      const doorsClosed = !(st.doorLeftOpen || st.doorRightOpen);
+      const sealSuspect = !st.sealLeak && st.sealSuspectSec > 0 && doorsClosed;
+      if (st.sealLeak || sealSuspect) {
+        const sealPulse = 0.5 + 0.5 * Math.sin(now * (st.sealLeak ? 0.012 : 0.005));
+        leftSealOutline.visible = true;
+        rightSealOutline.visible = true;
+        sealOutlineMat.color.setHex(st.sealLeak ? 0xf97316 : 0xfacc15);
+        sealOutlineMat.opacity = st.sealLeak ? 0.45 + sealPulse * 0.55 : 0.18 + sealPulse * 0.25;
+        gasketMat.emissive.setHex(st.sealLeak ? 0xea580c : 0xca8a04);
+        gasketMat.emissiveIntensity = st.sealLeak ? 0.6 + sealPulse * 1.2 : 0.3;
+      } else {
+        leftSealOutline.visible = false;
+        rightSealOutline.visible = false;
+        gasketMat.emissiveIntensity = 0;
+      }
+      if (st.sealLeak) {
+        warmLeakParticles.visible = true;
+        const leakAttr = leakGeo.getAttribute('position');
+        for (let i = 0; i < leakCount; i++) {
+          let pz = leakAttr.getZ(i) + leakSpeeds[i] * dt;
+          let py = leakAttr.getY(i) + leakSpeeds[i] * 0.35 * dt;
+          let px = leakAttr.getX(i) + Math.sin(now * 0.002 + i) * 0.0015;
+          if (pz > leakBaseZ + 0.42) {
+            resetLeakParticle(i, false);
+            px = leakPositions[i * 3];
+            py = leakPositions[i * 3 + 1];
+            pz = leakPositions[i * 3 + 2];
+          }
+          leakAttr.setXYZ(i, px, py, pz);
+        }
+        leakAttr.needsUpdate = true;
+        leakMat.opacity = 0.55 + 0.3 * Math.sin(now * 0.008);
+      } else {
+        warmLeakParticles.visible = false;
+      }
+
       // Re-draw Digital Display Texture when state changes
-      const sig = `${st.temperature.toFixed(1)}|${st.humidity}|${st.cooling}|${st.buzzer}|${st.doorLeftOpen || st.doorRightOpen}|${st.doorOpenSeconds}|${st.doorTimeoutAlarm}|${st.mqttStatus}`;
+      const sig = `${st.temperature.toFixed(1)}|${st.humidity}|${st.cooling}|${st.buzzer}|${st.doorLeftOpen || st.doorRightOpen}|${st.doorOpenSeconds}|${st.doorTimeoutAlarm}|${st.mqttStatus}|${st.tempDoor.toFixed(1)}|${st.sealLeak}|${st.sealSuspectSec}|${st.thresholds.tempHigh}|${st.thresholds.doorOpenSec}|${st.thresholds.sealLeakSec}`;
       if (sig !== lastDisplaySignature) {
         lastDisplaySignature = sig;
         drawDigitalDisplay(
@@ -1542,7 +1827,11 @@ const ThreeSmartFridgeViewport: React.FC = () => {
           st.doorLeftOpen || st.doorRightOpen,
           st.doorOpenSeconds,
           st.doorTimeoutAlarm,
-          st.mqttStatus
+          st.mqttStatus,
+          st.tempDoor,
+          st.sealLeak,
+          st.sealSuspectSec,
+          st.thresholds
         );
       }
 
@@ -1606,7 +1895,7 @@ const ThreeSmartFridgeViewport: React.FC = () => {
                     : 'text-emerald-400'
                 }
               >
-                {anyDoorOpen ? `OPEN (${doorOpenSeconds}s / 15s)` : 'CLOSED'}
+                {anyDoorOpen ? `OPEN (${doorOpenSeconds}s / ${thresholds.doorOpenSec}s)` : 'CLOSED'}
               </strong>
             </span>
           </div>
@@ -1708,15 +1997,19 @@ const ThreeSmartFridgeViewport: React.FC = () => {
             <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
             <div>
               <div className="text-xs font-bold tracking-wider uppercase text-red-300">
-                {doorTimeoutAlarm && temperature > 7
-                  ? 'CRITICAL IOT ALERT (T > 7°C & CỬA MỞ > 15s)'
+                {doorTimeoutAlarm && temperature > thresholds.tempHigh
+                  ? `CRITICAL IOT ALERT (T > ${thresholds.tempHigh}°C & CỬA MỞ > ${thresholds.doorOpenSec}s)`
                   : doorTimeoutAlarm
-                  ? `DOOR OPEN TIMEOUT ALERT (${doorOpenSeconds}s > 15s)`
-                  : 'CRITICAL IOT ALERT (T > 7°C)'}
+                  ? `DOOR OPEN TIMEOUT ALERT (${doorOpenSeconds}s > ${thresholds.doorOpenSec}s)`
+                  : sealLeak && temperature <= thresholds.tempHigh
+                  ? `DOOR SEAL LEAK (Δ ${(tempDoor - temperature).toFixed(1)}°C > ${thresholds.sealDelta}°C)`
+                  : `CRITICAL IOT ALERT (T > ${thresholds.tempHigh}°C)`}
               </div>
               <div className="text-sm font-extrabold text-white">
-                {doorTimeoutAlarm && temperature <= 7
-                  ? 'DOOR OPEN > 15s – PLEASE CLOSE DOOR!'
+                {doorTimeoutAlarm && temperature <= thresholds.tempHigh
+                  ? `DOOR OPEN > ${thresholds.doorOpenSec}s – PLEASE CLOSE DOOR!`
+                  : sealLeak && temperature <= thresholds.tempHigh
+                  ? 'GIOĂNG CỬA HỞ – KIỂM TRA CỬA ĐÓNG KÍN!'
                   : 'HIGH TEMPERATURE – COOLING INEFFECTIVE'}
               </div>
             </div>
@@ -1924,7 +2217,23 @@ export default function App() {
     setMqttStatus,
     appendHistorySample,
     addMqttLog,
-    clearMqttLogs
+    clearMqttLogs,
+    tempDoor,
+    thresholds,
+    thresholdsFrom,
+    thresholdsAt,
+    sealFaultSim,
+    sealSuspectSec,
+    sealLeak,
+    wokwiLink,
+    cmdStatus,
+    remoteHistory,
+    historySource,
+    historyAt,
+    mqttClientId,
+    mqttTopicHistory,
+    setSealFaultSim,
+    setRemoteHistory
   } = useFridgeStore();
 
   const [activeTab, setActiveTab] = useState<'controls' | 'mqtt' | 'firmware'>('controls');
@@ -2048,13 +2357,38 @@ export default function App() {
         st.setTemperature(nextTemp);
       }
 
+      // Mô hình nhiệt độ cảm biến cửa (DS18B20 thứ 2 gắn ở gioăng cửa):
+      // cửa mở -> tiến về nhiệt phòng; cửa đóng -> sát nhiệt lõi (+0.8°C);
+      // giả lập gioăng hỏng -> cửa đóng mà vẫn cao hơn lõi quá ngưỡng sealDelta.
+      // Nếu mạch Wokwi đang online và đọc cảm biến cửa thật thì dùng giá trị của mạch, không giả lập.
+      const sNow = useFridgeStore.getState();
+      const realDoorSensor = isWokwiFresh(sNow.wokwiLink) && sNow.wokwiLink.tempDoorSource === 'wokwi';
+      if (!realDoorSensor) {
+        const s2 = useFridgeStore.getState();
+        const open = s2.doorLeftOpen || s2.doorRightOpen;
+        const core = s2.temperature;
+        const target = open
+          ? core + (s2.ambientTemp - core) * 0.55
+          : s2.sealFaultSim
+          ? core + s2.thresholds.sealDelta + 1.5
+          : core + 0.8;
+        const k = open ? 0.3 : 0.25;
+        s2.setTempDoor(s2.tempDoor + (target - s2.tempDoor) * k);
+      }
+
       const updated = useFridgeStore.getState();
       updated.appendHistorySample(updated.temperature, updated.humidity);
 
       // Build JSON Telemetry Payload matching ESP32 format
       const payloadObj = {
-        device: 'ESP32-SmartFridge-01',
+        device: WEB_DEVICE_ID,
+        source: WEB_SOURCE,
+        clientId: updated.mqttClientId,
         temperature: updated.temperature,
+        tempCore: updated.temperature,
+        tempDoor: updated.tempDoor,
+        tempDelta: Number((updated.tempDoor - updated.temperature).toFixed(1)),
+        sealSuspectSec: updated.sealSuspectSec,
         humidity: updated.humidity,
         cooling: updated.cooling ? 'ON' : 'OFF',
         buzzer: updated.buzzer ? 'ON' : 'OFF',
@@ -2063,10 +2397,12 @@ export default function App() {
         doorLeft: updated.doorLeftOpen ? 'OPEN' : 'CLOSED',
         doorRight: updated.doorRightOpen ? 'OPEN' : 'CLOSED',
         alert:
-          updated.doorTimeoutAlarm && updated.temperature > 7
-            ? 'HIGH TEMPERATURE & DOOR OPEN > 15s'
+          updated.doorTimeoutAlarm && updated.temperature > updated.thresholds.tempHigh
+            ? `HIGH TEMPERATURE & DOOR OPEN > ${updated.thresholds.doorOpenSec}s`
             : updated.doorTimeoutAlarm
-            ? 'DOOR OPEN > 15s – CLOSE DOOR'
+            ? `DOOR OPEN > ${updated.thresholds.doorOpenSec}s – CLOSE DOOR`
+            : updated.sealLeak && updated.temperature <= updated.thresholds.tempHigh
+            ? 'DOOR SEAL LEAK – CHECK GASKET'
             : updated.buzzer
             ? 'HIGH TEMPERATURE – COOLING INEFFECTIVE'
             : 'NORMAL'
@@ -2088,81 +2424,167 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  // Connect to Live WebSocket MQTT Broker
-  const handleConnectMqtt = () => {
-    setMqttConfig(brokerInput, topicSubInput, topicPubInput);
-
-    if (mqttClientRef.current) {
-      try {
-        mqttClientRef.current.end(true);
-      } catch {
-        // Ignore cleanup error
-      }
-      mqttClientRef.current = null;
+  // Xử lý mọi bản tin MQTT nhận được (telemetry Wokwi / trang 3D khác / lịch sử Node-RED)
+  const handleIncomingMessage = useCallback((topic: string, text: string, retained: boolean) => {
+    const st = useFridgeStore.getState();
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      const obj = JSON.parse(text);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsed = obj as Record<string, unknown>;
+    } catch {
+      parsed = null;
     }
+    // Bỏ qua bản tin do chính trang này gửi (broker trả lại vì cùng topic)
+    if (parsed && parsed.clientId === st.mqttClientId) return;
 
-    if (!window.mqtt) {
-      setMqttStatus('SIMULATED');
-      addMqttLog('SYS', 'mqtt/fallback', 'Thư viện MQTT.js đang ở chế độ giả lập cục bộ (Loopback Mode).');
+    st.addMqttLog('RX', topic, text.length > 400 ? `${text.slice(0, 400)}… (${text.length} bytes)` : text);
+    if (!parsed) return;
+
+    if (topic === st.mqttTopicHistory) {
+      const h = parseHistoryPayload(parsed);
+      if (h) st.setRemoteHistory(h, 'mqtt');
       return;
     }
+    if (topic !== st.mqttTopicSub) return;
 
-    setMqttStatus('CONNECTING');
-    addMqttLog('SYS', brokerInput, `Đang kết nối WebSocket tới ${brokerInput}...`);
+    const isWokwi = parsed.source === 'wokwi';
+    if (isWokwi) {
+      st.applyWokwiTelemetry(parsed, retained);
+    }
+    // Bản tin retained là trạng thái cũ (có thể từ hàng giờ trước) -> chỉ lấy ngưỡng, không áp vào mô phỏng
+    if (retained) return;
 
-    try {
-      const client = window.mqtt.connect(brokerInput, {
-        clientId: `smart_fridge_ui_${Math.random().toString(16).slice(2, 8)}`,
-        connectTimeout: 5000,
-        reconnectPeriod: 0
-      });
-      mqttClientRef.current = client;
+    if (typeof parsed.temperature === 'number' || typeof parsed.temperature === 'string') {
+      const tVal = parseFloat(String(parsed.temperature));
+      if (!Number.isNaN(tVal)) {
+        st.setTemperature(tVal);
+      }
+    }
+    if (typeof parsed.humidity === 'number') {
+      st.setHumidity(parsed.humidity);
+    }
+    // Nhiệt cửa: lấy từ cảm biến thật trên mạch, hoặc từ một trang 3D khác
+    const doorVal = parsed.tempDoor;
+    if (typeof doorVal === 'number' && (!isWokwi || parsed.tempDoorSource === 'wokwi')) {
+      st.setTempDoor(doorVal);
+    }
+    if (parsed.doorLeft === 'OPEN' || parsed.doorLeft === 'CLOSED') {
+      st.setDoors(parsed.doorLeft === 'OPEN', parsed.doorRight === 'OPEN');
+    }
+  }, []);
 
-      client.on('connect', () => {
-        setMqttStatus('CONNECTED');
-        addMqttLog('SYS', brokerInput, 'Đã kết nối MQTT Broker qua WebSocket thành công!');
-        client.subscribe(topicSubInput);
-      });
+  // Kết nối MQTT over WebSocket (tự kết nối lại mỗi 3 s nếu rớt mạng)
+  const connectMqtt = useCallback(
+    (brokerUrl: string, topicSub: string, topicPub: string) => {
+      const st = useFridgeStore.getState();
+      st.setMqttConfig(brokerUrl, topicSub, topicPub);
 
-      client.on('message', (topic: string, message: Uint8Array) => {
-        const text = message.toString();
-        addMqttLog('RX', topic, text);
+      if (mqttClientRef.current) {
         try {
-          const parsed = JSON.parse(text);
-          if (typeof parsed.temperature === 'number' || typeof parsed.temperature === 'string') {
-            const tVal = parseFloat(String(parsed.temperature));
-            if (!Number.isNaN(tVal)) {
-              setTemperature(tVal);
-            }
-          }
-          if (typeof parsed.humidity === 'number') {
-            setHumidity(parsed.humidity);
-          }
-          if (parsed.doorLeft === 'OPEN' || parsed.doorLeft === 'CLOSED') {
-            setDoors(parsed.doorLeft === 'OPEN', parsed.doorRight === 'OPEN');
-          }
+          mqttClientRef.current.end(true);
         } catch {
-          // Non-JSON payload
+          // Ignore cleanup error
         }
-      });
+        mqttClientRef.current = null;
+      }
 
-      client.on('error', () => {
-        setMqttStatus('SIMULATED');
-        addMqttLog(
-          'SYS',
-          'mqtt/fallback',
-          'Không thể kết nối Broker bên ngoài từ môi trường hiện tại — Tự động chuyển sang ESP32 Simulator Loopback.'
-        );
+      if (!window.mqtt) {
+        st.setMqttStatus('SIMULATED');
+        st.addMqttLog('SYS', 'mqtt/fallback', 'Thư viện MQTT.js chưa tải được – chạy chế độ giả lập cục bộ (Loopback Mode).');
+        return;
+      }
+
+      st.setMqttStatus('CONNECTING');
+      st.addMqttLog('SYS', brokerUrl, `Đang kết nối WebSocket tới ${brokerUrl}...`);
+
+      try {
+        const client = window.mqtt.connect(brokerUrl, {
+          clientId: st.mqttClientId,
+          connectTimeout: 8000,
+          reconnectPeriod: 3000,
+          keepalive: 30,
+          clean: true
+        });
+        mqttClientRef.current = client;
+        const isCurrent = () => mqttClientRef.current === client;
+
+        client.on('connect', () => {
+          if (!isCurrent()) return;
+          const s = useFridgeStore.getState();
+          s.setMqttStatus('CONNECTED');
+          s.addMqttLog('SYS', brokerUrl, `Đã kết nối MQTT Broker. Subscribe: ${topicSub}, ${s.mqttTopicHistory}`);
+          client.subscribe([topicSub, s.mqttTopicHistory]);
+        });
+        client.on('reconnect', () => {
+          if (!isCurrent()) return;
+          useFridgeStore.getState().setMqttStatus('CONNECTING');
+        });
+        client.on('offline', () => {
+          if (!isCurrent()) return;
+          const s = useFridgeStore.getState();
+          s.setMqttStatus('DISCONNECTED');
+          s.addMqttLog('SYS', 'mqtt/offline', 'Mất kết nối broker – sẽ tự kết nối lại sau 3 s.');
+        });
+        client.on('error', (err: { message?: string }) => {
+          if (!isCurrent()) return;
+          useFridgeStore.getState().addMqttLog('SYS', 'mqtt/error', `Lỗi MQTT: ${err?.message || err}`);
+        });
+        client.on('message', (topic: string, message: Uint8Array, packet?: { retain?: boolean }) => {
+          if (!isCurrent()) return;
+          handleIncomingMessage(topic, message.toString(), Boolean(packet && packet.retain));
+        });
+      } catch {
+        st.setMqttStatus('SIMULATED');
+      }
+    },
+    [handleIncomingMessage]
+  );
+
+  // Tự kết nối khi tải trang
+  useEffect(() => {
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const attempt = () => {
+      const st = useFridgeStore.getState();
+      if (window.mqtt || tries >= 20) {
+        connectMqtt(st.mqttBrokerUrl, st.mqttTopicSub, st.mqttTopicPub);
+        return;
+      }
+      tries += 1;
+      timer = setTimeout(attempt, 500);
+    };
+    attempt();
+    return () => {
+      if (timer) clearTimeout(timer);
+      if (mqttClientRef.current) {
         try {
-          client.end(true);
+          mqttClientRef.current.end(true);
         } catch {
           // Ignore
         }
-      });
-    } catch {
-      setMqttStatus('SIMULATED');
+        mqttClientRef.current = null;
+      }
+    };
+  }, [connectMqtt]);
+
+  const handleConnectMqtt = () => connectMqtt(brokerInput, topicSubInput, topicPubInput);
+
+  // Gửi lệnh lên topic control (ACK / RESET_ACK / JSON SET) – firmware Wokwi xử lý
+  const publishControl = useCallback((payload: string): boolean => {
+    const st = useFridgeStore.getState();
+    const client = mqttClientRef.current;
+    if (!client || st.mqttStatus !== 'CONNECTED') {
+      st.addMqttLog('SYS', st.mqttTopicPub, `Chưa kết nối broker – không gửi được lệnh: ${payload}`);
+      return false;
     }
-  };
+    try {
+      client.publish(st.mqttTopicPub, payload);
+      st.addMqttLog('TX', st.mqttTopicPub, payload);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   const handleDisconnectMqtt = () => {
     if (mqttClientRef.current) {
@@ -2182,7 +2604,7 @@ export default function App() {
     const tVal = parseFloat(customJsonTemp);
     const validTemp = Number.isNaN(tVal) ? 8.5 : tVal;
     setTemperature(validTemp);
-    const st = computeIoTState(validTemp);
+    const st = computeIoTState(validTemp, thresholds.tempHigh);
     const packet = JSON.stringify({
       device: 'ESP32-SmartFridge-01',
       temperature: validTemp,
@@ -2212,6 +2634,8 @@ export default function App() {
   };
 
   const anyDoorOpen = doorLeftOpen || doorRightOpen;
+  // Re-render mỗi giây (tickDoorTimer) nên kiểm tra "còn online" ở đây là đủ
+  const wokwiOnline = isWokwiFresh(wokwiLink);
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-cyan-500 selection:text-zinc-950">
@@ -2282,17 +2706,21 @@ export default function App() {
             <div className="flex items-center gap-2.5">
               <AlertTriangle className="w-5 h-5 text-red-400 animate-bounce shrink-0" />
               <span className="text-xs sm:text-sm font-extrabold tracking-wide text-red-100">
-                {doorTimeoutAlarm && temperature > 7 ? (
+                {doorTimeoutAlarm && temperature > thresholds.tempHigh ? (
                   <>
-                    CẢNH BÁO KÉP: <span className="underline decoration-red-400">HIGH TEMPERATURE ({temperature.toFixed(1)}°C) &amp; CỬA MỞ QUÁ 15 GIÂY ({doorOpenSeconds}s)</span> — Đèn đỏ &amp; Buzzer kích hoạt ON!
+                    CẢNH BÁO KÉP: <span className="underline decoration-red-400">HIGH TEMPERATURE ({temperature.toFixed(1)}°C) &amp; CỬA MỞ QUÁ {thresholds.doorOpenSec} GIÂY ({doorOpenSeconds}s)</span> — Đèn đỏ &amp; Buzzer kích hoạt ON!
                   </>
                 ) : doorTimeoutAlarm ? (
                   <>
-                    CẢNH BÁO CỬA TỦ: <span className="underline decoration-red-400">DOOR OPEN TIMEOUT ({doorOpenSeconds}s &gt; 15s)</span> — Cửa tủ mở quá 15 giây! Đèn cảnh báo đỏ &amp; Còi Buzzer đang kích hoạt ON!
+                    CẢNH BÁO CỬA TỦ: <span className="underline decoration-red-400">DOOR OPEN TIMEOUT ({doorOpenSeconds}s &gt; {thresholds.doorOpenSec}s)</span> — Cửa tủ mở quá {thresholds.doorOpenSec} giây! Đèn cảnh báo đỏ &amp; Còi Buzzer đang kích hoạt ON!
+                  </>
+                ) : sealLeak && temperature <= thresholds.tempHigh ? (
+                  <>
+                    CẢNH BÁO GIOĂNG CỬA: <span className="underline decoration-orange-400">DOOR SEAL LEAK – cửa đóng nhưng nhiệt cửa {tempDoor.toFixed(1)}°C cao hơn lõi {temperature.toFixed(1)}°C quá {thresholds.sealDelta}°C</span> — Kiểm tra gioăng / cửa đóng chưa kín!
                   </>
                 ) : (
                   <>
-                    CẢNH BÁO ĐỒ ÁN IoT: <span className="underline decoration-red-400">HIGH TEMPERATURE – COOLING INEFFECTIVE</span> (Nhiệt độ hiện tại {temperature.toFixed(1)}°C &gt; 7.0°C — Hệ thống Cooling vẫn giữ ON, Buzzer kích hoạt ON!)
+                    CẢNH BÁO ĐỒ ÁN IoT: <span className="underline decoration-red-400">HIGH TEMPERATURE – COOLING INEFFECTIVE</span> (Nhiệt độ hiện tại {temperature.toFixed(1)}°C &gt; {thresholds.tempHigh.toFixed(1)}°C — Hệ thống Cooling vẫn giữ ON, Buzzer kích hoạt ON!)
                   </>
                 )}
               </span>
@@ -2355,7 +2783,10 @@ export default function App() {
                   <span className="w-2 h-2 rounded-full bg-emerald-400" /> Ngưỡng ngắt lạnh (0°C)
                 </span>
                 <span className="flex items-center gap-1 text-red-400">
-                  <span className="w-2 h-2 rounded-full bg-red-400" /> Ngưỡng báo động (7°C)
+                  <span className="w-2 h-2 rounded-full bg-red-400" /> Ngưỡng báo động ({thresholds.tempHigh}°C)
+                </span>
+                <span className="flex items-center gap-1 text-orange-400">
+                  <span className="w-2 h-2 rounded-full bg-orange-400" /> Nhiệt cửa
                 </span>
               </div>
             </div>
@@ -2371,7 +2802,12 @@ export default function App() {
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
                   <XAxis dataKey="time" stroke="#71717a" tick={{ fontSize: 11 }} />
-                  <YAxis domain={[-6, 15]} stroke="#71717a" tick={{ fontSize: 11 }} unit="°C" />
+                  <YAxis
+                    domain={[-6, (dataMax: number) => Math.max(15, Math.ceil(dataMax + 1))]}
+                    stroke="#71717a"
+                    tick={{ fontSize: 11 }}
+                    unit="°C"
+                  />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#09090b',
@@ -2387,10 +2823,10 @@ export default function App() {
                     label={{ value: '0°C (Cooling OFF)', fill: '#10b981', fontSize: 10, position: 'insideBottomLeft' }}
                   />
                   <ReferenceLine
-                    y={7}
+                    y={thresholds.tempHigh}
                     stroke="#ef4444"
                     strokeDasharray="4 4"
-                    label={{ value: '7°C (Buzzer ON)', fill: '#ef4444', fontSize: 10, position: 'insideTopLeft' }}
+                    label={{ value: `${thresholds.tempHigh}°C (Buzzer ON)`, fill: '#ef4444', fontSize: 10, position: 'insideTopLeft' }}
                   />
                   <Area
                     type="monotone"
@@ -2401,10 +2837,30 @@ export default function App() {
                     strokeWidth={2.5}
                     isAnimationActive={false}
                   />
+                  <Line
+                    type="monotone"
+                    dataKey="tempDoor"
+                    name="Nhiệt cửa (°C)"
+                    stroke={sealLeak ? '#f97316' : '#fb923c'}
+                    strokeWidth={2}
+                    strokeDasharray={sealLeak ? undefined : '5 3'}
+                    dot={false}
+                    isAnimationActive={false}
+                  />
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
           </div>
+
+          {/* Lịch sử từ Node-RED (MQTT retained / HTTP API) */}
+          <HistoryPanel
+            history={remoteHistory}
+            source={historySource}
+            receivedAt={historyAt}
+            historyTopic={mqttTopicHistory}
+            tempHigh={thresholds.tempHigh}
+            onLoaded={setRemoteHistory}
+          />
         </div>
 
         {/* RIGHT COLUMN (5 cols on desktop): REAL-TIME IOT DASHBOARD & CONTROLS */}
@@ -2463,13 +2919,15 @@ export default function App() {
                 {buzzer ? 'ON' : 'OFF'}
               </div>
               <div className="text-[11px] text-zinc-400 mt-0.5">
-                {doorTimeoutAlarm && temperature > 7
-                  ? 'Quá nhiệt & Mở cửa >15s'
+                {doorTimeoutAlarm && temperature > thresholds.tempHigh
+                  ? `Quá nhiệt & Mở cửa >${thresholds.doorOpenSec}s`
                   : doorTimeoutAlarm
-                  ? `Cửa mở ${doorOpenSeconds}s (>15s)`
+                  ? `Cửa mở ${doorOpenSeconds}s (>${thresholds.doorOpenSec}s)`
+                  : sealLeak && temperature <= thresholds.tempHigh
+                  ? 'Gioăng cửa hở'
                   : buzzer
-                  ? 'Cảnh báo T > 7°C'
-                  : 'An toàn (T ≤ 7°C)'}
+                  ? `Cảnh báo T > ${thresholds.tempHigh}°C`
+                  : `An toàn (T ≤ ${thresholds.tempHigh}°C)`}
               </div>
             </div>
 
@@ -2498,11 +2956,36 @@ export default function App() {
               </div>
               <div className="text-[11px] text-zinc-400 mt-0.5">
                 {anyDoorOpen
-                  ? `Đang mở: ${doorOpenSeconds}s / 15s`
+                  ? `Đang mở: ${doorOpenSeconds}s / ${thresholds.doorOpenSec}s`
                   : 'Đèn LED tủ: OFF'}
               </div>
             </div>
           </div>
+
+          {/* Cảm biến nhiệt cửa + gioăng */}
+          <DoorTempGauge
+            tempCore={temperature}
+            tempDoor={tempDoor}
+            doorOpen={anyDoorOpen}
+            thresholds={thresholds}
+            sealSuspectSec={wokwiOnline && wokwiLink ? Math.max(sealSuspectSec, wokwiLink.sealSuspectSec) : sealSuspectSec}
+            sealLeak={sealLeak}
+            sealFaultSim={sealFaultSim}
+            wokwiOnline={wokwiOnline}
+            onToggleSealFault={setSealFaultSim}
+          />
+
+          {/* Ngưỡng hiện tại + gửi lệnh SET/ACK */}
+          <ThresholdPanel
+            thresholds={thresholds}
+            thresholdsFrom={thresholdsFrom}
+            thresholdsAt={thresholdsAt}
+            cmdStatus={cmdStatus}
+            mqttConnected={mqttStatus === 'CONNECTED'}
+            wokwiOnline={wokwiOnline}
+            controlTopic={mqttTopicPub}
+            onSend={publishControl}
+          />
 
           {/* Navigation Tabs for Right Panel */}
           <div className="bg-zinc-900/90 border border-zinc-800/90 rounded-2xl flex-1 flex flex-col overflow-hidden shadow-xl">
@@ -2579,7 +3062,7 @@ export default function App() {
                     <span>-5.0°C (Đông lạnh)</span>
                     <span className="text-emerald-400">0.0°C</span>
                     <span className="text-cyan-400">4.0°C</span>
-                    <span className="text-red-400">7.0°C</span>
+                    <span className="text-red-400">{thresholds.tempHigh.toFixed(1)}°C</span>
                     <span>+14.0°C (Quá nhiệt)</span>
                   </div>
 
@@ -2697,7 +3180,7 @@ export default function App() {
                               : 'text-zinc-400'
                           }
                         >
-                          <td className="py-2 px-2">0°C &lt; T ≤ 7°C</td>
+                          <td className="py-2 px-2">0°C &lt; T ≤ {thresholds.tempHigh}°C</td>
                           <td className="py-2 px-2 text-center">
                             <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
                               ON
@@ -2718,7 +3201,7 @@ export default function App() {
                               : 'text-zinc-400'
                           }
                         >
-                          <td className="py-2 px-2">T &gt; 7°C</td>
+                          <td className="py-2 px-2">T &gt; {thresholds.tempHigh}°C</td>
                           <td className="py-2 px-2 text-center">
                             <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
                               ON
@@ -2741,7 +3224,7 @@ export default function App() {
                               : 'text-zinc-400'
                           }
                         >
-                          <td className="py-2 px-2">Cửa mở &gt; 15s</td>
+                          <td className="py-2 px-2">Cửa mở &gt; {thresholds.doorOpenSec}s</td>
                           <td className="py-2 px-2 text-center">
                             <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
                               Theo T
@@ -2754,6 +3237,24 @@ export default function App() {
                           </td>
                           <td className="py-2 px-2 font-sans text-[11px]">
                             Báo động âm thanh &amp; chớp đèn đỏ (Quên đóng cửa)
+                          </td>
+                        </tr>
+                        <tr
+                          className={
+                            sealLeak ? 'bg-orange-500/10 text-orange-200 font-bold' : 'text-zinc-400'
+                          }
+                        >
+                          <td className="py-2 px-2">
+                            Cửa đóng, Δ cửa−lõi &gt; {thresholds.sealDelta}°C ≥ {thresholds.sealLeakSec}s
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">Theo T</span>
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            <span className="px-2 py-0.5 rounded bg-red-500/30 text-red-300 border border-red-500/50">ON</span>
+                          </td>
+                          <td className="py-2 px-2 font-sans text-[11px]">
+                            DOOR_SEAL_LEAK – gioăng hở / cửa đóng không kín (viền cam + khí ấm thoát ra)
                           </td>
                         </tr>
                       </tbody>
@@ -2775,7 +3276,7 @@ export default function App() {
                       }`}
                     >
                       {anyDoorOpen
-                        ? `Mở cửa: ${doorOpenSeconds}s / 15s ${doorTimeoutAlarm ? '(BÁO ĐỘNG!)' : ''}`
+                        ? `Mở cửa: ${doorOpenSeconds}s / ${thresholds.doorOpenSec}s ${doorTimeoutAlarm ? '(BÁO ĐỘNG!)' : ''}`
                         : 'Đèn trong tủ: TẮT'}
                     </span>
                   </div>
