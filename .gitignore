@@ -31,3 +31,14 @@ dist-ssr
 
 # Temporary binaries
 cloudflared.exe
+
+# PlatformIO
+.pio
+
+# Node-RED (thư mục chạy local, file SQLite)
+node-red/.node-red/
+node-red/tumat.db
+*.db
+
+# Token / bí mật local
+.wokwi_token

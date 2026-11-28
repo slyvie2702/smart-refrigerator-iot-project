@@ -7,10 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview",
-    "sim:esp32": "node esp32_mqtt_simulator.js cycle",
-    "sim:alarm": "node esp32_mqtt_simulator.js alarm",
-    "sim:freeze": "node esp32_mqtt_simulator.js freeze"
+    "preview": "vite preview"
   },
   "dependencies": {
     "@react-three/drei": "^9.105.0",
