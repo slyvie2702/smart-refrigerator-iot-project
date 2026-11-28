@@ -1,0 +1,12 @@
+name: 'Kich ban 2 - qua nhiet'
+version: 1
+author: 'N02'
+steps:
+  - wait-serial: 'DEMO_MODE: dem gioang ho 20 s'
+  - delay: 8s
+  - set-control:
+      part-id: tempSensor
+      name: temperature
+      value: 10
+  - delay: 8s
+  - wait-serial: 'COOLING_INEFFECTIVE'

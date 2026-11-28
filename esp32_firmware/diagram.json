@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "author": "Nhom 2 - Tu mat thong minh",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-esp32-devkit-v1",
+      "id": "esp",
+      "top": 20,
+      "left": 40,
+      "attrs": {
+        "env": "arduino"
+      }
+    },
+    {
+      "type": "wokwi-ds18b20",
+      "id": "tempSensor",
+      "top": 35,
+      "left": -190,
+      "attrs": {
+        "temperature": "4",
+        "deviceID": "010203040506"
+      }
+    },
+    {
+      "type": "wokwi-ds18b20",
+      "id": "doorTempSensor",
+      "top": 125,
+      "left": -280,
+      "attrs": {
+        "temperature": "6",
+        "deviceID": "0A0B0C0D0E0F"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "tempPullup",
+      "top": 115,
+      "left": -95,
+      "attrs": {
+        "value": "4700"
+      }
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "doorSwitch",
+      "top": 220,
+      "left": -185,
+      "attrs": {
+        "value": "",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "coolingResistor",
+      "top": 55,
+      "left": 255,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "coolingLed",
+      "top": 55,
+      "left": 350,
+      "attrs": {
+        "color": "green",
+        "label": "COOLING"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "alarmResistor",
+      "top": 130,
+      "left": 255,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "alarmLed",
+      "top": 130,
+      "left": 350,
+      "attrs": {
+        "color": "red",
+        "label": "ALARM"
+      }
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "buzzer",
+      "top": 220,
+      "left": 330,
+      "attrs": {
+        "volume": "0.4"
+      }
+    }
+  ],
+  "connections": [
+    ["esp:TX0", "$serialMonitor:RX", "", []],
+    ["esp:RX0", "$serialMonitor:TX", "", []],
+    ["tempSensor:VCC", "esp:3V3", "red", []],
+    ["tempSensor:GND", "esp:GND.1", "black", []],
+    ["tempSensor:DQ", "esp:D4", "green", []],
+    ["tempPullup:1", "tempSensor:DQ", "green", []],
+    ["tempPullup:2", "esp:3V3", "red", []],
+    ["doorTempSensor:VCC", "esp:3V3", "red", []],
+    ["doorTempSensor:GND", "esp:GND.1", "black", []],
+    ["doorTempSensor:DQ", "tempSensor:DQ", "green", []],
+    ["doorSwitch:1", "esp:GND.1", "black", []],
+    ["doorSwitch:2", "esp:D18", "blue", []],
+    ["coolingResistor:1", "esp:D26", "green", []],
+    ["coolingResistor:2", "coolingLed:A", "green", []],
+    ["coolingLed:C", "esp:GND.1", "black", []],
+    ["alarmResistor:1", "esp:D14", "red", []],
+    ["alarmResistor:2", "alarmLed:A", "red", []],
+    ["alarmLed:C", "esp:GND.1", "black", []],
+    ["buzzer:1", "esp:GND.1", "black", []],
+    ["buzzer:2", "esp:D27", "orange", []]
+  ],
+  "dependencies": {},
+  "serialMonitor": {
+    "display": "always",
+    "collapse": false
+  }
+}

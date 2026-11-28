@@ -1,0 +1,12 @@
+name: 'Kich ban 3 - cua mo lau'
+version: 1
+author: 'N02'
+steps:
+  - wait-serial: 'DEMO_MODE: dem gioang ho 20 s'
+  - delay: 6s
+  - set-control:
+      part-id: doorSwitch
+      name: value
+      value: 1
+  - delay: 16s
+  - wait-serial: 'DOOR_OPEN_TOO_LONG'
