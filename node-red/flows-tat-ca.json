@@ -1,0 +1,2312 @@
+[
+    {
+        "id": "n2_tab",
+        "type": "tab",
+        "label": "Nhom 2 Tu Mat",
+        "disabled": false,
+        "info": "Wokwi va dashboard 3D dung chung broker.emqx.io topic iot/smartfridge/esp32/telemetry.\n\nWokwi publish source=wokwi, device=esp32_tumat.\nTrang 3D publish device=ESP32-SmartFridge-01 va doorOpenSeconds.\nNode Phan loai ban tin tach hai debug: Wokwi dong bo va Dashboard 3D gui ve.\n\nDuong cu HiveMQ nhom2/tumat/demo/telemetry van duoc dich roi day sang EMQX.\nACK / RESET_ACK gui ca iot/smartfridge/esp32/control (EMQX) va topic lenh HiveMQ cu."
+    },
+    {
+        "id": "n2_comment",
+        "type": "comment",
+        "z": "n2_tab",
+        "name": "Wokwi -> Node-RED -> EMQX -> dashboard 3D",
+        "info": "Buoc 2-3: 'Dich JSON dashboard 3D' chuyen tiep them tempCore, tempDoor, tempDelta, alarm, thresholds.\nInject 'Gui SET ...' gui lenh doi nguong JSON toi mach Wokwi.",
+        "x": 330,
+        "y": 60,
+        "wires": []
+    },
+    {
+        "id": "n2_http_in",
+        "type": "http in",
+        "z": "n2_tab",
+        "name": "POST telemetry",
+        "url": "/api/nhom2/tumat",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 160,
+        "y": 160,
+        "wires": [
+            [
+                "n2_http_save"
+            ]
+        ]
+    },
+    {
+        "id": "n2_http_save",
+        "type": "function",
+        "z": "n2_tab",
+        "name": "Luu telemetry HTTP",
+        "func": "if (msg.payload === undefined || msg.payload === null || typeof msg.payload !== \"object\" || Array.isArray(msg.payload)) {\n    msg.statusCode = 400;\n    msg.headers = { \"Content-Type\": \"application/json\" };\n    msg.payload = { ok: false, error: \"Body phai la JSON object\" };\n    return [null, msg];\n}\n\nflow.set(\"latest\", msg.payload);\nflow.set(\"latestAt\", Date.now());\n\nconst pending = flow.get(\"pendingCommand\") || null;\nif (pending) {\n    flow.set(\"pendingCommand\", null);\n}\nmsg.command = pending;\n\nconst alarm = msg.payload.alarm || \"NONE\";\nconst temp = msg.payload.temperature_c;\nnode.status({\n    fill: alarm === \"NONE\" ? \"green\" : \"red\",\n    shape: \"dot\",\n    text: (temp === null || temp === undefined ? \"sensor loi\" : temp + \"C\") + \" \" + (msg.payload.door || \"\") + \" \" + alarm\n});\nreturn [msg, null];",
+        "outputs": 2,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 410,
+        "y": 160,
+        "wires": [
+            [
+                "n2_http_debug",
+                "n2_http_reply",
+                "n2_to_3d"
+            ],
+            [
+                "n2_http_res"
+            ]
+        ]
+    },
+    {
+        "id": "n2_http_debug",
+        "type": "debug",
+        "z": "n2_tab",
+        "name": "HTTP telemetry",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 670,
+        "y": 220,
+        "wires": []
+    },
+    {
+        "id": "n2_http_reply",
+        "type": "function",
+        "z": "n2_tab",
+        "name": "Reply JSON 200",
+        "func": "const command = msg.command || null;\nconst received = msg.payload;\nmsg.statusCode = 200;\nmsg.headers = { \"Content-Type\": \"application/json\" };\nmsg.payload = { ok: true, received: received, command: command };\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 660,
+        "y": 160,
+        "wires": [
+            [
+                "n2_http_res"
+            ]
+        ]
+    },
+    {
+        "id": "n2_http_res",
+        "type": "http response",
+        "z": "n2_tab",
+        "name": "HTTP response",
+        "statusCode": "",
+        "headers": {},
+        "x": 890,
+        "y": 160,
+        "wires": []
+    },
+    {
+        "id": "n2_get_in",
+        "type": "http in",
+        "z": "n2_tab",
+        "name": "GET latest",
+        "url": "/api/nhom2/tumat",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 140,
+        "y": 300,
+        "wires": [
+            [
+                "n2_get_fn"
+            ]
+        ]
+    },
+    {
+        "id": "n2_get_fn",
+        "type": "function",
+        "z": "n2_tab",
+        "name": "Tra latest",
+        "func": "msg.statusCode = 200;\nmsg.headers = { \"Content-Type\": \"application/json\" };\nmsg.payload = {\n    ok: true,\n    latest: flow.get(\"latest\") || null,\n    latestAt: flow.get(\"latestAt\") || null,\n    pendingCommand: flow.get(\"pendingCommand\") || null,\n    latestWokwi: flow.get(\"latestWokwi\") || null,\n    latestWokwiAt: flow.get(\"latestWokwiAt\") || null,\n    latestFrom3d: flow.get(\"latestFrom3d\") || null,\n    latestFrom3dAt: flow.get(\"latestFrom3dAt\") || null\n};\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 380,
+        "y": 300,
+        "wires": [
+            [
+                "n2_get_res"
+            ]
+        ]
+    },
+    {
+        "id": "n2_get_res",
+        "type": "http response",
+        "z": "n2_tab",
+        "name": "HTTP response",
+        "statusCode": "",
+        "headers": {},
+        "x": 600,
+        "y": 300,
+        "wires": []
+    },
+    {
+        "id": "n2_cmd_in",
+        "type": "http in",
+        "z": "n2_tab",
+        "name": "POST command",
+        "url": "/api/nhom2/tumat/command",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 150,
+        "y": 400,
+        "wires": [
+            [
+                "n2_cmd_fn"
+            ]
+        ]
+    },
+    {
+        "id": "n2_cmd_fn",
+        "type": "function",
+        "z": "n2_tab",
+        "name": "Xep lenh ACK",
+        "func": "let command = msg.payload;\nif (command && typeof command === \"object\") {\n    command = command.command;\n}\nif (typeof command !== \"string\") {\n    command = \"\";\n}\ncommand = command.trim().toUpperCase();\nif (command !== \"ACK\" && command !== \"RESET_ACK\") {\n    msg.statusCode = 400;\n    msg.headers = { \"Content-Type\": \"application/json\" };\n    msg.payload = { ok: false, error: \"Lenh phai la ACK hoac RESET_ACK\" };\n    return [msg, null];\n}\n\nflow.set(\"pendingCommand\", command);\nmsg.statusCode = 200;\nmsg.headers = { \"Content-Type\": \"application/json\" };\nmsg.payload = { ok: true, queued: command };\nnode.status({ fill: \"blue\", shape: \"dot\", text: \"da xep \" + command });\nreturn [msg, { payload: command }];",
+        "outputs": 2,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 400,
+        "y": 400,
+        "wires": [
+            [
+                "n2_cmd_res"
+            ],
+            [
+                "n2_mqtt_out",
+                "n2_mqtt_out_hive"
+            ]
+        ]
+    },
+    {
+        "id": "n2_cmd_res",
+        "type": "http response",
+        "z": "n2_tab",
+        "name": "HTTP response",
+        "statusCode": "",
+        "headers": {},
+        "x": 640,
+        "y": 380,
+        "wires": []
+    },
+    {
+        "id": "n2_broker",
+        "type": "mqtt-broker",
+        "name": "HiveMQ public",
+        "broker": "broker.hivemq.com",
+        "port": "1883",
+        "clientid": "",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "n2_mqtt_in",
+        "type": "mqtt in",
+        "z": "n2_tab",
+        "name": "Telemetry MQTT",
+        "topic": "nhom2/tumat/demo/telemetry",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "n2_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 160,
+        "y": 520,
+        "wires": [
+            [
+                "n2_mqtt_save"
+            ]
+        ]
+    },
+    {
+        "id": "n2_mqtt_save",
+        "type": "function",
+        "z": "n2_tab",
+        "name": "Luu telemetry MQTT",
+        "func": "let data = msg.payload;\nif (typeof data === \"string\") {\n    try {\n        data = JSON.parse(data);\n    } catch (e) {\n        node.warn(\"MQTT telemetry khong phai JSON\");\n        return null;\n    }\n}\nif (!data || typeof data !== \"object\") {\n    return null;\n}\n\nflow.set(\"latest\", data);\nflow.set(\"latestAt\", Date.now());\nmsg.payload = data;\n\nconst alarm = data.alarm || \"NONE\";\nconst temp = data.temperature_c;\nnode.status({\n    fill: alarm === \"NONE\" ? \"green\" : \"red\",\n    shape: \"dot\",\n    text: (temp === null || temp === undefined ? \"sensor loi\" : temp + \"C\") + \" \" + (data.door || \"\") + \" \" + alarm\n});\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 420,
+        "y": 520,
+        "wires": [
+            [
+                "n2_mqtt_debug",
+                "n2_to_3d"
+            ]
+        ]
+    },
+    {
+        "id": "n2_mqtt_debug",
+        "type": "debug",
+        "z": "n2_tab",
+        "name": "MQTT telemetry",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 670,
+        "y": 520,
+        "wires": []
+    },
+    {
+        "id": "n2_mqtt_out",
+        "type": "mqtt out",
+        "z": "n2_tab",
+        "name": "Command EMQX",
+        "topic": "iot/smartfridge/esp32/control",
+        "qos": "0",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "n2_broker_emqx",
+        "x": 700,
+        "y": 620,
+        "wires": []
+    },
+    {
+        "id": "n2_inj_ack",
+        "type": "inject",
+        "z": "n2_tab",
+        "name": "Gui ACK",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "ACK",
+        "payloadType": "str",
+        "x": 140,
+        "y": 600,
+        "wires": [
+            [
+                "n2_mqtt_out",
+                "n2_mqtt_out_hive"
+            ]
+        ]
+    },
+    {
+        "id": "n2_inj_reset",
+        "type": "inject",
+        "z": "n2_tab",
+        "name": "Gui RESET_ACK",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "RESET_ACK",
+        "payloadType": "str",
+        "x": 170,
+        "y": 660,
+        "wires": [
+            [
+                "n2_mqtt_out",
+                "n2_mqtt_out_hive"
+            ]
+        ]
+    },
+    {
+        "id": "n2_mqtt_out_hive",
+        "type": "mqtt out",
+        "z": "n2_tab",
+        "name": "Command HiveMQ cu",
+        "topic": "nhom2/tumat/demo/command",
+        "qos": "0",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "n2_broker",
+        "x": 700,
+        "y": 680,
+        "wires": []
+    },
+    {
+        "id": "n2_broker_emqx",
+        "type": "mqtt-broker",
+        "name": "EMQX public",
+        "broker": "broker.emqx.io",
+        "port": "1883",
+        "clientid": "",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "n2_to_3d",
+        "type": "function",
+        "z": "n2_tab",
+        "name": "Dich JSON dashboard 3D",
+        "func": "const src = msg.payload;\nif (!src || typeof src !== \"object\" || Array.isArray(src)) {\n    return null;\n}\n\nconst rawTemp = src.temperature_c !== undefined && src.temperature_c !== null\n    ? src.temperature_c\n    : src.temperature;\nconst temp = rawTemp === null || rawTemp === undefined || rawTemp === \"\"\n    ? null\n    : Number(rawTemp);\n\nlet door = src.door;\nif (!door) {\n    door = src.doorLeft || src.doorStatus;\n}\nconst doorOpen = String(door || \"\").toUpperCase() === \"OPEN\";\n\nconst alarm = src.alarm || (src.alert && src.alert !== \"NORMAL\" ? src.alert : \"NONE\");\nconst acked = src.alarm_acknowledged === true;\nconst alarmOn = Boolean(alarm) && alarm !== \"NONE\" && alarm !== \"NORMAL\" && !acked;\n\nlet coolingOn;\nif (typeof src.cooling === \"boolean\") {\n    coolingOn = src.cooling;\n} else if (src.cooling === \"ON\" || src.cooling === \"OFF\") {\n    coolingOn = src.cooling === \"ON\";\n} else if (temp !== null && !Number.isNaN(temp)) {\n    coolingOn = temp > 0;\n} else {\n    coolingOn = false;\n}\n\n// Nguong lay tu ban tin (firmware buoc 1 gui kem thresholds), mac dinh 15 s\nconst th = (src.thresholds && typeof src.thresholds === \"object\") ? src.thresholds : null;\nconst doorSec = th && Number(th.doorOpenSec) > 0 ? Number(th.doorOpenSec) : 15;\n\nlet alert = \"NORMAL\";\nif (alarm === \"COOLING_INEFFECTIVE\") {\n    alert = typeof src.alert === \"string\" && /HIGH TEMPERATURE/.test(src.alert)\n        ? src.alert\n        : \"HIGH TEMPERATURE – COOLING INEFFECTIVE\";\n} else if (alarm === \"DOOR_OPEN_TOO_LONG\") {\n    alert = \"DOOR OPEN > \" + doorSec + \"s – CLOSE DOOR\";\n} else if (alarm === \"DOOR_SEAL_LEAK\") {\n    alert = \"DOOR SEAL LEAK – CHECK GASKET\";\n} else if (alarm === \"SENSOR_ERROR\") {\n    alert = \"SENSOR ERROR\";\n} else if (alarmOn) {\n    alert = String(alarm);\n}\n\nconst out = {\n    device: src.device || \"ESP32-SmartFridge-01\",\n    cooling: coolingOn ? \"ON\" : \"OFF\",\n    buzzer: alarmOn ? \"ON\" : \"OFF\",\n    doorStatus: doorOpen ? \"OPEN\" : \"CLOSED\",\n    doorLeft: doorOpen ? \"OPEN\" : \"CLOSED\",\n    doorRight: src.doorRight === \"OPEN\" ? \"OPEN\" : \"CLOSED\",\n    alert: alert\n};\nif (temp !== null && !Number.isNaN(temp)) {\n    out.temperature = Math.round(temp * 10) / 10;\n}\nif (typeof src.humidity === \"number\" && !Number.isNaN(src.humidity)) {\n    out.humidity = Math.round(src.humidity);\n}\n\n// Buoc 2-3: chuyen tiep them du lieu 2 cam bien, ma canh bao va nguong\nfunction numOrNull(v) {\n    if (v === null || v === undefined || v === \"\") return null;\n    const n = Number(v);\n    return Number.isNaN(n) ? null : Math.round(n * 10) / 10;\n}\n[\"tempCore\", \"tempDoor\", \"tempDelta\"].forEach(function (k) {\n    if (src[k] !== undefined) {\n        out[k] = numOrNull(src[k]);\n    }\n});\nif (out.tempCore === undefined && out.temperature !== undefined) {\n    out.tempCore = out.temperature;\n}\nif (out.tempDelta === undefined && typeof out.tempCore === \"number\" && typeof out.tempDoor === \"number\") {\n    out.tempDelta = Math.round((out.tempDoor - out.tempCore) * 10) / 10;\n}\nif (src.alarm !== undefined) {\n    out.alarm = String(src.alarm);\n}\nif (th) {\n    out.thresholds = th;\n}\nif (typeof src.sealSuspectSec === \"number\") {\n    out.sealSuspectSec = src.sealSuspectSec;\n}\nif (typeof src.doorSensorOk === \"boolean\") {\n    out.doorSensorOk = src.doorSensorOk;\n}\n\nconst key = JSON.stringify(out);\nconst now = Date.now();\nconst prev = flow.get(\"last3d\");\nif (prev && prev.key === key && now - prev.at < 1500) {\n    return null;\n}\nflow.set(\"last3d\", { key: key, at: now });\n\nmsg.payload = out;\nnode.status({\n    fill: alarmOn ? \"red\" : \"green\",\n    shape: \"dot\",\n    text: (out.temperature === undefined ? \"sensor loi\" : out.temperature + \"C\") + \" \" + out.doorLeft\n});\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 420,
+        "y": 760,
+        "wires": [
+            [
+                "n2_mqtt_out_3d",
+                "n2_debug_3d"
+            ]
+        ]
+    },
+    {
+        "id": "n2_mqtt_out_3d",
+        "type": "mqtt out",
+        "z": "n2_tab",
+        "name": "Telemetry dashboard 3D",
+        "topic": "iot/smartfridge/esp32/telemetry",
+        "qos": "0",
+        "retain": "true",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "n2_broker_emqx",
+        "x": 720,
+        "y": 740,
+        "wires": []
+    },
+    {
+        "id": "n2_debug_3d",
+        "type": "debug",
+        "z": "n2_tab",
+        "name": "JSON da gui dashboard 3D",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 730,
+        "y": 800,
+        "wires": []
+    },
+    {
+        "id": "n2_mqtt_in_3d",
+        "type": "mqtt in",
+        "z": "n2_tab",
+        "name": "Dashboard 3D",
+        "topic": "iot/smartfridge/esp32/telemetry",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "n2_broker_emqx",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 150,
+        "y": 900,
+        "wires": [
+            [
+                "n2_from_3d"
+            ]
+        ]
+    },
+    {
+        "id": "n2_from_3d",
+        "type": "function",
+        "z": "n2_tab",
+        "name": "Phan loai ban tin",
+        "func": "let data = msg.payload;\nif (typeof data === \"string\") {\n    try {\n        data = JSON.parse(data);\n    } catch (e) {\n        node.warn(\"Telemetry khong phai JSON\");\n        return null;\n    }\n}\nif (!data || typeof data !== \"object\" || Array.isArray(data)) {\n    return null;\n}\n\nconst fromWokwi = data.source === \"wokwi\" || data.device === \"esp32_tumat\" || data.temperature_c !== undefined;\nconst from3d = !fromWokwi && (typeof data.doorOpenSeconds === \"number\" || data.device === \"ESP32-SmartFridge-01\");\nconst temp = data.temperature !== undefined ? data.temperature : data.temperature_c;\nconst door = data.doorLeft || data.door || \"\";\n\nif (from3d) {\n    flow.set(\"latestFrom3d\", data);\n    flow.set(\"latestFrom3dAt\", Date.now());\n    msg.payload = data;\n    node.status({ fill: \"blue\", shape: \"dot\", text: \"3D \" + temp + \"C \" + door });\n    return [msg, null];\n}\n\nif (fromWokwi) {\n    flow.set(\"latest\", data);\n    flow.set(\"latestAt\", Date.now());\n    flow.set(\"latestWokwi\", data);\n    flow.set(\"latestWokwiAt\", Date.now());\n    msg.payload = data;\n    node.status({ fill: \"green\", shape: \"dot\", text: \"Wokwi \" + temp + \"C \" + door });\n    return [null, msg];\n}\n\nreturn null;",
+        "outputs": 2,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 430,
+        "y": 900,
+        "wires": [
+            [
+                "n2_debug_from_3d"
+            ],
+            [
+                "n2_debug_wokwi"
+            ]
+        ]
+    },
+    {
+        "id": "n2_debug_from_3d",
+        "type": "debug",
+        "z": "n2_tab",
+        "name": "Dashboard 3D gui ve",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 720,
+        "y": 860,
+        "wires": []
+    },
+    {
+        "id": "n2_debug_wokwi",
+        "type": "debug",
+        "z": "n2_tab",
+        "name": "Wokwi dong bo",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 700,
+        "y": 940,
+        "wires": []
+    },
+    {
+        "id": "n2_inj_set_temp",
+        "type": "inject",
+        "z": "n2_tab",
+        "name": "Gui SET tempHigh 6.5",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"cmd\":\"SET\",\"tempHigh\":6.5,\"by\":\"node-red\"}",
+        "payloadType": "str",
+        "x": 170,
+        "y": 720,
+        "wires": [
+            [
+                "n2_mqtt_out"
+            ]
+        ]
+    },
+    {
+        "id": "n2_inj_set_demo",
+        "type": "inject",
+        "z": "n2_tab",
+        "name": "Gui SET demo gioang 20s",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"cmd\":\"SET\",\"sealDelta\":3,\"sealLeakSec\":20,\"by\":\"node-red\"}",
+        "payloadType": "str",
+        "x": 180,
+        "y": 780,
+        "wires": [
+            [
+                "n2_mqtt_out"
+            ]
+        ]
+    },
+    {
+        "id": "n2_inj_defaults",
+        "type": "inject",
+        "z": "n2_tab",
+        "name": "Gui DEFAULTS",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "DEFAULTS",
+        "payloadType": "str",
+        "x": 150,
+        "y": 840,
+        "wires": [
+            [
+                "n2_mqtt_out"
+            ]
+        ]
+    },
+    {
+        "id": "n3_tab",
+        "type": "tab",
+        "label": "Nhom 2 Lich su SQLite",
+        "disabled": false,
+        "info": "Buoc 3: luu telemetry Wokwi vao SQLite, API lich su, MQTT retained, dashboard 2.\n\n- DB: file tumat.db trong thu muc chay lenh node-red (sua o node cau hinh sqlitedb).\n- GET /api/nhom2/tumat/history?minutes=120&bucket=60&source=wokwi\n- GET /api/nhom2/tumat/events?limit=50\n- MQTT retained iot/smartfridge/nhom2/history moi 60 s\n- Dashboard: http://127.0.0.1:1880/dashboard/tumat"
+    },
+    {
+        "id": "n3_db",
+        "type": "sqlitedb",
+        "db": "tumat.db",
+        "mode": "RWC"
+    },
+    {
+        "id": "n3_c1",
+        "type": "comment",
+        "z": "n3_tab",
+        "name": "1. Khoi tao bang + don du lieu cu",
+        "info": "",
+        "x": 180,
+        "y": 40,
+        "wires": []
+    },
+    {
+        "id": "n3_inj_init",
+        "type": "inject",
+        "z": "n3_tab",
+        "name": "Khoi dong: tao bang",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 0,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 160,
+        "y": 80,
+        "wires": [
+            [
+                "n3_fn_init"
+            ]
+        ]
+    },
+    {
+        "id": "n3_fn_init",
+        "type": "function",
+        "z": "n3_tab",
+        "name": "Tao bang",
+        "func": "// Tao bang SQLite (chay 1 lan khi Deploy / khoi dong)\nmsg.topic = `\nCREATE TABLE IF NOT EXISTS telemetry(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  ts INTEGER NOT NULL,\n  source TEXT NOT NULL,\n  temp_core REAL, temp_door REAL, temp_delta REAL,\n  door_open INTEGER, cooling INTEGER, buzzer INTEGER,\n  alarm TEXT, seal_leak INTEGER, humidity REAL);\nCREATE INDEX IF NOT EXISTS idx_tel_ts ON telemetry(ts);\nCREATE TABLE IF NOT EXISTS events(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  ts INTEGER NOT NULL,\n  source TEXT,\n  type TEXT NOT NULL,\n  detail TEXT);\nCREATE INDEX IF NOT EXISTS idx_ev_ts ON events(ts);\n`;\nnode.status({ fill: \"blue\", shape: \"dot\", text: \"tao bang\" });\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 370,
+        "y": 80,
+        "wires": [
+            [
+                "n3_sql_batch"
+            ]
+        ]
+    },
+    {
+        "id": "n3_sql_batch",
+        "type": "sqlite",
+        "z": "n3_tab",
+        "mydb": "n3_db",
+        "sqlquery": "batch",
+        "sql": "",
+        "name": "SQLite batch",
+        "x": 560,
+        "y": 100,
+        "wires": [
+            [
+                "n3_fn_init_done"
+            ]
+        ]
+    },
+    {
+        "id": "n3_fn_init_done",
+        "type": "function",
+        "z": "n3_tab",
+        "name": "Bao xong",
+        "func": "flow.set(\"dbReady\", true);\nnode.status({ fill: \"green\", shape: \"dot\", text: \"SQLite san sang \" + new Date().toLocaleTimeString() });\nreturn null;\n",
+        "outputs": 0,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 760,
+        "y": 80,
+        "wires": []
+    },
+    {
+        "id": "n3_inj_clean",
+        "type": "inject",
+        "z": "n3_tab",
+        "name": "Moi gio: don du lieu cu",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "3600",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 170,
+        "y": 120,
+        "wires": [
+            [
+                "n3_fn_clean"
+            ]
+        ]
+    },
+    {
+        "id": "n3_fn_clean",
+        "type": "function",
+        "z": "n3_tab",
+        "name": "Xoa ban ghi cu",
+        "func": "// Don du lieu cu: telemetry giu 7 ngay, events giu 30 ngay\nconst now = Date.now();\nmsg.topic = \"DELETE FROM telemetry WHERE ts < \" + (now - 7 * 86400000) + \";\" +\n    \"DELETE FROM events WHERE ts < \" + (now - 30 * 86400000) + \";\";\nnode.status({ fill: \"blue\", shape: \"dot\", text: \"don \" + new Date().toLocaleTimeString() });\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 380,
+        "y": 120,
+        "wires": [
+            [
+                "n3_sql_batch"
+            ]
+        ]
+    },
+    {
+        "id": "n3_c2",
+        "type": "comment",
+        "z": "n3_tab",
+        "name": "2. Ghi telemetry Wokwi + su kien",
+        "info": "",
+        "x": 180,
+        "y": 180,
+        "wires": []
+    },
+    {
+        "id": "n3_mqtt_tel",
+        "type": "mqtt in",
+        "z": "n3_tab",
+        "name": "Telemetry tu mat",
+        "topic": "iot/smartfridge/esp32/telemetry",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "n2_broker_emqx",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 150,
+        "y": 220,
+        "wires": [
+            [
+                "n3_fn_norm"
+            ]
+        ]
+    },
+    {
+        "id": "n3_inj_ok",
+        "type": "inject",
+        "z": "n3_tab",
+        "name": "Thu: binh thuong",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"device\": \"esp32_tumat\", \"source\": \"wokwi\", \"temperature\": 4.1, \"tempCore\": 4.1, \"tempDoor\": 5.0, \"tempDelta\": 0.9, \"doorSensorOk\": true, \"cooling\": \"ON\", \"buzzer\": \"OFF\", \"doorStatus\": \"CLOSED\", \"doorLeft\": \"CLOSED\", \"doorRight\": \"CLOSED\", \"alarm\": \"NONE\", \"alarm_acknowledged\": false, \"alert\": \"NORMAL\", \"sealSuspectSec\": 0, \"thresholds\": {\"tempHigh\": 7.0, \"sealDelta\": 3.0, \"doorOpenSec\": 15, \"sealLeakSec\": 120}}",
+        "payloadType": "json",
+        "x": 140,
+        "y": 260,
+        "wires": [
+            [
+                "n3_fn_norm"
+            ]
+        ]
+    },
+    {
+        "id": "n3_inj_open",
+        "type": "inject",
+        "z": "n3_tab",
+        "name": "Thu: mo cua",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"device\": \"esp32_tumat\", \"source\": \"wokwi\", \"temperature\": 4.1, \"tempCore\": 4.1, \"tempDoor\": 12.0, \"tempDelta\": 7.9, \"doorSensorOk\": true, \"cooling\": \"ON\", \"buzzer\": \"OFF\", \"doorStatus\": \"OPEN\", \"doorLeft\": \"OPEN\", \"doorRight\": \"CLOSED\", \"alarm\": \"NONE\", \"alarm_acknowledged\": false, \"alert\": \"NORMAL\", \"sealSuspectSec\": 0, \"thresholds\": {\"tempHigh\": 7.0, \"sealDelta\": 3.0, \"doorOpenSec\": 15, \"sealLeakSec\": 120}}",
+        "payloadType": "json",
+        "x": 130,
+        "y": 300,
+        "wires": [
+            [
+                "n3_fn_norm"
+            ]
+        ]
+    },
+    {
+        "id": "n3_inj_seal",
+        "type": "inject",
+        "z": "n3_tab",
+        "name": "Thu: ho gioang",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"device\": \"esp32_tumat\", \"source\": \"wokwi\", \"temperature\": 4.1, \"tempCore\": 4.1, \"tempDoor\": 8.6, \"tempDelta\": 4.5, \"doorSensorOk\": true, \"cooling\": \"ON\", \"buzzer\": \"ON\", \"doorStatus\": \"CLOSED\", \"doorLeft\": \"CLOSED\", \"doorRight\": \"CLOSED\", \"alarm\": \"DOOR_SEAL_LEAK\", \"alarm_acknowledged\": false, \"alert\": \"DOOR SEAL LEAK – CHECK GASKET\", \"sealSuspectSec\": 125, \"thresholds\": {\"tempHigh\": 7.0, \"sealDelta\": 3.0, \"doorOpenSec\": 15, \"sealLeakSec\": 120}}",
+        "payloadType": "json",
+        "x": 130,
+        "y": 340,
+        "wires": [
+            [
+                "n3_fn_norm"
+            ]
+        ]
+    },
+    {
+        "id": "n3_fn_norm",
+        "type": "function",
+        "z": "n3_tab",
+        "name": "Chuan hoa + loc",
+        "func": "// Chuan hoa telemetry tu MQTT, ghi SQLite (throttle 10 s hoac ngay khi doi trang thai)\n// va sinh su kien DOOR_OPEN / DOOR_CLOSE / ALARM_START / ALARM_END / SEAL_LEAK_START / SEAL_LEAK_END / CMD_RESULT.\n// Output 1: INSERT telemetry. Output 2: INSERT events. Output 3-8: 6 o chu tren dashboard.\nconst SAVE_EVERY_MS = 10000;\nconst SAVE_3D = false; // true: luu ca ban tin trang 3D (source web3d)\n\nlet d = msg.payload;\nif (typeof d === \"string\") {\n    try { d = JSON.parse(d); } catch (e) { return null; }\n}\nif (!d || typeof d !== \"object\" || Array.isArray(d)) {\n    return null;\n}\n\nfunction num(v) {\n    if (v === null || v === undefined || v === \"\") return null;\n    const n = Number(v);\n    return Number.isNaN(n) ? null : Math.round(n * 100) / 100;\n}\nfunction isOpen(v) {\n    return String(v || \"\").toUpperCase() === \"OPEN\";\n}\n\n// Chi ban tin cua mach Wokwi (source \"wokwi\") moi la nguon su that\nlet source = null;\nif (d.source === \"wokwi\") {\n    source = \"wokwi\";\n} else if (SAVE_3D && (d.source === \"web3d\" || d.device === \"ESP32-SmartFridge-01\" || typeof d.doorOpenSeconds === \"number\")) {\n    source = \"web3d\";\n}\nif (!source) {\n    return null;\n}\n\n// Tranh INSERT truoc khi CREATE TABLE xong (MQTT den ngay khi ket noi).\nif (!flow.get(\"dbReady\")) {\n    node.status({ fill: \"yellow\", shape: \"ring\", text: \"cho SQLite san sang\" });\n    return null;\n}\n\nconst now = Date.now();\nconst core = num(d.tempCore !== undefined ? d.tempCore : d.temperature);\nconst door = num(d.tempDoor);\nlet delta = num(d.tempDelta);\nif (delta === null && core !== null && door !== null) {\n    delta = Math.round((door - core) * 100) / 100;\n}\nconst doorOpen = isOpen(d.doorLeft) || isOpen(d.doorRight) || isOpen(d.doorStatus) || isOpen(d.door) ? 1 : 0;\nconst alarm = d.alarm ? String(d.alarm) : (d.alert && d.alert !== \"NORMAL\" ? String(d.alert) : \"NONE\");\n// Ho gioang: ma DOOR_SEAL_LEAK, hoac khi trung qua nhiet firmware ghep vao alert \"HIGH TEMPERATURE & DOOR SEAL LEAK\"\nconst sealLeak = alarm === \"DOOR_SEAL_LEAK\" || /SEAL LEAK/i.test(String(d.alert || \"\")) ? 1 : 0;\nconst row = {\n    $ts: now,\n    $source: source,\n    $core: core,\n    $door: door,\n    $delta: delta,\n    $doorOpen: doorOpen,\n    $cooling: d.cooling === \"ON\" || d.cooling === true ? 1 : 0,\n    $buzzer: d.buzzer === \"ON\" || d.buzzer === true ? 1 : 0,\n    $alarm: alarm,\n    $seal: sealLeak,\n    $humidity: num(d.humidity)\n};\n\n// Luu ban tin moi nhat cho dashboard va API\nconst latest = Object.assign({}, d, { receivedAt: now, retained: msg.retain === true });\nflow.set(\"histLatest_\" + source, latest);\n\nconst stateKey = [row.$doorOpen, row.$alarm, row.$seal, row.$cooling, row.$buzzer].join(\"|\");\nconst prevState = flow.get(\"histState_\" + source);\n\n// Hien thi tren dashboard 2\nconst fmt = (v) => (v === null ? \"--\" : v.toFixed(1) + \" °C\");\nconst th = d.thresholds || {};\nconst uiMsgs = [\n    { payload: fmt(core) },\n    { payload: fmt(door) },\n    { payload: delta === null ? \"--\" : (delta >= 0 ? \"+\" : \"\") + delta.toFixed(1) + \" °C\" },\n    { payload: doorOpen ? \"MỞ\" : \"ĐÓNG\" },\n    { payload: alarm + (d.alarm_acknowledged ? \" (đã ACK)\" : \"\") },\n    { payload: \"tempHigh \" + (th.tempHigh ?? \"?\") + \" °C | sealDelta \" + (th.sealDelta ?? \"?\") + \" °C | cửa \" + (th.doorOpenSec ?? \"?\") + \" s | gioăng \" + (th.sealLeakSec ?? \"?\") + \" s\" }\n];\n\n// Ban tin retained (cu, nhan lai khi vua ket noi): chi nho trang thai, khong ghi\nif (msg.retain === true) {\n    flow.set(\"histState_\" + source, { key: stateKey, doorOpen: row.$doorOpen, alarm: alarm, seal: sealLeak, doorOpenedAt: doorOpen ? now : 0 });\n    node.status({ fill: \"grey\", shape: \"ring\", text: \"retained, bo qua ghi\" });\n    return [null, null].concat(uiMsgs);\n}\n\nconst events = [];\nfunction ev(type, detail) {\n    events.push({ params: { $ts: now, $source: source, $type: type, $detail: detail === undefined ? null : String(detail) } });\n}\nlet doorOpenedAt = prevState ? prevState.doorOpenedAt : 0;\nif (prevState) {\n    if (!prevState.doorOpen && doorOpen) {\n        ev(\"DOOR_OPEN\", \"\");\n        doorOpenedAt = now;\n    } else if (prevState.doorOpen && !doorOpen) {\n        const sec = prevState.doorOpenedAt ? Math.round((now - prevState.doorOpenedAt) / 1000) : null;\n        ev(\"DOOR_CLOSE\", sec === null ? \"\" : sec + \"s\");\n        doorOpenedAt = 0;\n    }\n    if (prevState.alarm !== alarm) {\n        if (prevState.alarm && prevState.alarm !== \"NONE\") ev(\"ALARM_END\", prevState.alarm);\n        if (alarm !== \"NONE\") ev(\"ALARM_START\", alarm);\n    }\n    if (!prevState.seal && sealLeak) ev(\"SEAL_LEAK_START\", \"delta \" + delta);\n    if (prevState.seal && !sealLeak) ev(\"SEAL_LEAK_END\", \"delta \" + delta);\n} else {\n    doorOpenedAt = doorOpen ? now : 0;\n}\nif (typeof d.cmdStatus === \"string\" && d.cmdStatus.length > 0) {\n    ev(\"CMD_RESULT\", d.cmdStatus);\n}\nflow.set(\"histState_\" + source, { key: stateKey, doorOpen: doorOpen, alarm: alarm, seal: sealLeak, doorOpenedAt: doorOpenedAt });\n\nconst lastSave = flow.get(\"histLastSave_\" + source) || 0;\nlet insert = null;\nif (!prevState || prevState.key !== stateKey || now - lastSave >= SAVE_EVERY_MS || events.length > 0) {\n    flow.set(\"histLastSave_\" + source, now);\n    insert = { params: row };\n    const count = (flow.get(\"histRows\") || 0) + 1;\n    flow.set(\"histRows\", count);\n    node.status({ fill: alarm === \"NONE\" ? \"green\" : \"red\", shape: \"dot\", text: \"da ghi \" + count + \" | \" + fmt(core) + \" / \" + fmt(door) + \" | \" + alarm });\n}\nreturn [insert, events.length ? events : null].concat(uiMsgs);\n",
+        "outputs": 8,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 370,
+        "y": 260,
+        "wires": [
+            [
+                "n3_sql_ins_tel"
+            ],
+            [
+                "n3_sql_ins_ev"
+            ],
+            [
+                "n3_ui_core"
+            ],
+            [
+                "n3_ui_door"
+            ],
+            [
+                "n3_ui_delta"
+            ],
+            [
+                "n3_ui_doorst"
+            ],
+            [
+                "n3_ui_alarm"
+            ],
+            [
+                "n3_ui_th"
+            ]
+        ]
+    },
+    {
+        "id": "n3_sql_ins_tel",
+        "type": "sqlite",
+        "z": "n3_tab",
+        "mydb": "n3_db",
+        "sqlquery": "prepared",
+        "sql": "INSERT INTO telemetry(ts, source, temp_core, temp_door, temp_delta, door_open, cooling, buzzer, alarm, seal_leak, humidity) VALUES($ts, $source, $core, $door, $delta, $doorOpen, $cooling, $buzzer, $alarm, $seal, $humidity)",
+        "name": "INSERT telemetry",
+        "x": 600,
+        "y": 220,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "n3_sql_ins_ev",
+        "type": "sqlite",
+        "z": "n3_tab",
+        "mydb": "n3_db",
+        "sqlquery": "prepared",
+        "sql": "INSERT INTO events(ts, source, type, detail) VALUES($ts, $source, $type, $detail)",
+        "name": "INSERT events",
+        "x": 600,
+        "y": 300,
+        "wires": [
+            [
+                "n3_fn_ev_req"
+            ]
+        ]
+    },
+    {
+        "id": "n3_mqtt_ctrl",
+        "type": "mqtt in",
+        "z": "n3_tab",
+        "name": "Lenh control",
+        "topic": "iot/smartfridge/esp32/control",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "n2_broker_emqx",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 140,
+        "y": 400,
+        "wires": [
+            [
+                "n3_fn_ctrl"
+            ]
+        ]
+    },
+    {
+        "id": "n3_fn_ctrl",
+        "type": "function",
+        "z": "n3_tab",
+        "name": "Ghi lenh",
+        "func": "// Ghi lenh tren topic control (tu Telegram, trang 3D, nut dashboard, inject) vao bang events\nif (msg.retain === true) {\n    return null;\n}\nif (!flow.get(\"dbReady\")) {\n    node.status({ fill: \"yellow\", shape: \"ring\", text: \"cho SQLite san sang\" });\n    return null;\n}\nlet p = msg.payload;\nlet raw = typeof p === \"string\" ? p : JSON.stringify(p);\nlet type = \"OTHER\";\nlet source = \"mqtt\";\nif (typeof p === \"string\" && p.trim().startsWith(\"{\")) {\n    try { p = JSON.parse(p); } catch (e) { /* giu chuoi */ }\n}\nif (p && typeof p === \"object\") {\n    const c = String(p.cmd || p.command || \"\").toUpperCase();\n    if (c) type = c;\n    if (p.by) source = String(p.by);\n} else if (typeof p === \"string\") {\n    const c = p.trim().toUpperCase();\n    if ([\"ACK\", \"RESET_ACK\", \"GET\", \"DEFAULTS\"].includes(c)) type = c;\n}\nnode.status({ fill: \"blue\", shape: \"dot\", text: type + \" \" + new Date().toLocaleTimeString() });\nreturn { params: { $ts: Date.now(), $source: source, $type: type, $detail: String(raw).slice(0, 500) } };\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 370,
+        "y": 400,
+        "wires": [
+            [
+                "n3_sql_ins_ev"
+            ]
+        ]
+    },
+    {
+        "id": "n3_c3",
+        "type": "comment",
+        "z": "n3_tab",
+        "name": "3. Lich su: MQTT retained moi 60 s + HTTP",
+        "info": "",
+        "x": 200,
+        "y": 460,
+        "wires": []
+    },
+    {
+        "id": "n3_inj_hist",
+        "type": "inject",
+        "z": "n3_tab",
+        "name": "Moi 60 s",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "60",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 5,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 130,
+        "y": 500,
+        "wires": [
+            [
+                "n3_fn_hist_req"
+            ]
+        ]
+    },
+    {
+        "id": "n3_http_hist",
+        "type": "http in",
+        "z": "n3_tab",
+        "name": "GET history",
+        "url": "/api/nhom2/tumat/history",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 140,
+        "y": 540,
+        "wires": [
+            [
+                "n3_fn_hist_req"
+            ]
+        ]
+    },
+    {
+        "id": "n3_fn_hist_req",
+        "type": "function",
+        "z": "n3_tab",
+        "name": "Tham so lich su",
+        "func": "// Tao tham so truy van lich su.\n// - Tu inject 60 s: tao 2 truy van (120 phut / 60 s cho MQTT + bieu do, 24 h / 1 h cho bieu do cot)\n// - Tu HTTP GET /api/nhom2/tumat/history?minutes=120&bucket=60&source=wokwi\nfunction clamp(v, lo, hi, def) {\n    const n = parseInt(v, 10);\n    if (Number.isNaN(n)) return def;\n    return Math.min(hi, Math.max(lo, n));\n}\nfunction build(purpose, minutes, bucketSec, source, base) {\n    const m = base || {};\n    m.purpose = purpose;\n    m.hist = { minutes: minutes, bucketSec: bucketSec, source: source };\n    m.params = { $from: Date.now() - minutes * 60000, $bms: bucketSec * 1000, $src: source };\n    return m;\n}\nif (msg.req) {\n    const q = msg.req.query || {};\n    const src = q.source === \"web3d\" ? \"web3d\" : \"wokwi\";\n    return build(\"http\", clamp(q.minutes, 1, 10080, 120), clamp(q.bucket, 10, 86400, 60), src, msg);\n}\nreturn [[build(\"mqtt\", 120, 60, \"wokwi\"), build(\"bar\", 1440, 3600, \"wokwi\")]];\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 350,
+        "y": 520,
+        "wires": [
+            [
+                "n3_sql_hist"
+            ]
+        ]
+    },
+    {
+        "id": "n3_sql_hist",
+        "type": "sqlite",
+        "z": "n3_tab",
+        "mydb": "n3_db",
+        "sqlquery": "prepared",
+        "sql": "WITH tel AS (\n  SELECT CAST(ts / $bms AS INTEGER) * $bms AS t,\n         ROUND(AVG(temp_core), 2) AS core,\n         ROUND(AVG(temp_door), 2) AS door,\n         ROUND(AVG(temp_delta), 2) AS delta,\n         MAX(door_open) AS doorOpen,\n         MAX(COALESCE(seal_leak, 0)) AS sealActive,\n         COUNT(*) AS n\n  FROM telemetry WHERE ts >= $from AND source = $src GROUP BY 1),\nev AS (\n  SELECT CAST(ts / $bms AS INTEGER) * $bms AS t,\n         SUM(CASE WHEN type = 'DOOR_OPEN' THEN 1 ELSE 0 END) AS opens,\n         SUM(CASE WHEN type = 'SEAL_LEAK_START' THEN 1 ELSE 0 END) AS seals\n  FROM events WHERE ts >= $from AND source = $src GROUP BY 1),\nk AS (SELECT t FROM tel UNION SELECT t FROM ev)\nSELECT k.t AS t, tel.core AS core, tel.door AS door, tel.delta AS delta,\n       COALESCE(tel.doorOpen, 0) AS doorOpen, COALESCE(tel.sealActive, 0) AS sealActive,\n       COALESCE(ev.opens, 0) AS open, COALESCE(ev.seals, 0) AS seal, COALESCE(tel.n, 0) AS n\nFROM k LEFT JOIN tel ON tel.t = k.t LEFT JOIN ev ON ev.t = k.t\nORDER BY k.t",
+        "name": "Query lich su",
+        "x": 560,
+        "y": 520,
+        "wires": [
+            [
+                "n3_fn_hist_count"
+            ]
+        ]
+    },
+    {
+        "id": "n3_fn_hist_count",
+        "type": "function",
+        "z": "n3_tab",
+        "name": "Chuan bi dem",
+        "func": "// Giu ket qua diem lich su, chuan bi truy van dem trong ngay\nmsg.points = Array.isArray(msg.payload) ? msg.payload : [];\nconst today = new Date();\ntoday.setHours(0, 0, 0, 0);\nmsg.params = { $today: today.getTime(), $src: msg.hist.source };\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 760,
+        "y": 520,
+        "wires": [
+            [
+                "n3_sql_count"
+            ]
+        ]
+    },
+    {
+        "id": "n3_sql_count",
+        "type": "sqlite",
+        "z": "n3_tab",
+        "mydb": "n3_db",
+        "sqlquery": "prepared",
+        "sql": "SELECT\n  (SELECT COUNT(*) FROM events WHERE type = 'DOOR_OPEN' AND source = $src AND ts >= $today) AS doorOpensToday,\n  (SELECT COUNT(*) FROM events WHERE type = 'SEAL_LEAK_START' AND source = $src AND ts >= $today) AS sealLeaksToday,\n  (SELECT COUNT(*) FROM telemetry) AS totalRows",
+        "name": "Query dem hom nay",
+        "x": 970,
+        "y": 520,
+        "wires": [
+            [
+                "n3_fn_hist_pack"
+            ]
+        ]
+    },
+    {
+        "id": "n3_fn_hist_pack",
+        "type": "function",
+        "z": "n3_tab",
+        "name": "Dong goi lich su",
+        "func": "// Dong goi lich su. Output 1: MQTT retained iot/smartfridge/nhom2/history\n// Output 2: HTTP response. Output 3: bieu do duong. Output 4: bieu do cot.\nconst c = (Array.isArray(msg.payload) && msg.payload[0]) || {};\nconst latest = flow.get(\"histLatest_\" + msg.hist.source) || null;\nconst points = msg.points.map(function (p) {\n    return {\n        t: p.t,\n        core: p.core,\n        door: p.door,\n        delta: p.delta,\n        open: p.doorOpen,       // 1 neu cua mo luc nao do trong bucket (trang 3D dung field nay)\n        opens: p.open,          // so lan mo cua (su kien DOOR_OPEN) trong bucket\n        seal: p.seal,           // so lan bat dau ho gioang trong bucket\n        sealActive: p.sealActive,\n        n: p.n                  // so ban ghi telemetry\n    };\n});\nconst out = {\n    generatedAt: Date.now(),\n    source: msg.hist.source,\n    minutes: msg.hist.minutes,\n    bucketSec: msg.hist.bucketSec,\n    points: points,\n    doorOpensToday: c.doorOpensToday || 0,\n    sealLeaksToday: c.sealLeaksToday || 0,\n    totalRows: c.totalRows || 0,\n    thresholds: latest && latest.thresholds ? latest.thresholds : null\n};\n\nif (msg.purpose === \"http\") {\n    msg.payload = out;\n    msg.statusCode = 200;\n    msg.headers = {\n        \"Content-Type\": \"application/json\",\n        \"Access-Control-Allow-Origin\": \"*\",\n        \"Cache-Control\": \"no-store\"\n    };\n    delete msg.points;\n    delete msg.params;\n    return [null, msg, null, null];\n}\n\nif (msg.purpose === \"bar\") {\n    // 24 cot theo gio, gio khong co du lieu = 0\n    const byT = {};\n    points.forEach(function (p) { byT[p.t] = p.opens; });\n    const start = Math.floor((Date.now() - 23 * 3600000) / 3600000) * 3600000;\n    const bars = [];\n    for (let i = 0; i < 24; i++) {\n        const t = start + i * 3600000;\n        const h = new Date(t).getHours();\n        bars.push({ label: (h < 10 ? \"0\" : \"\") + h + \"h\", open: byT[t] || 0 });\n    }\n    return [null, null, null, { payload: bars, action: \"replace\" }];\n}\n\nnode.status({ fill: \"green\", shape: \"dot\", text: points.length + \" diem, mo cua hom nay \" + out.doorOpensToday + \" \" + new Date().toLocaleTimeString() });\nconst line = points.map(function (p) { return { t: p.t, core: p.core, door: p.door }; });\nreturn [\n    { payload: JSON.stringify(out) },\n    null,\n    line.length ? { payload: line, action: \"replace\" } : null,\n    null\n];\n",
+        "outputs": 4,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1180,
+        "y": 520,
+        "wires": [
+            [
+                "n3_mqtt_hist",
+                "n3_debug_hist"
+            ],
+            [
+                "n3_http_res"
+            ],
+            [
+                "n3_ui_chart_line"
+            ],
+            [
+                "n3_ui_chart_bar"
+            ]
+        ]
+    },
+    {
+        "id": "n3_mqtt_hist",
+        "type": "mqtt out",
+        "z": "n3_tab",
+        "name": "History retained",
+        "topic": "iot/smartfridge/nhom2/history",
+        "qos": "0",
+        "retain": "true",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "n2_broker_emqx",
+        "x": 1450,
+        "y": 480,
+        "wires": []
+    },
+    {
+        "id": "n3_debug_hist",
+        "type": "debug",
+        "z": "n3_tab",
+        "name": "History JSON",
+        "active": false,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 1430,
+        "y": 440,
+        "wires": []
+    },
+    {
+        "id": "n3_http_res",
+        "type": "http response",
+        "z": "n3_tab",
+        "name": "HTTP response",
+        "statusCode": "",
+        "headers": {},
+        "x": 1430,
+        "y": 520,
+        "wires": []
+    },
+    {
+        "id": "n3_c4",
+        "type": "comment",
+        "z": "n3_tab",
+        "name": "4. Su kien gan nhat",
+        "info": "",
+        "x": 150,
+        "y": 620,
+        "wires": []
+    },
+    {
+        "id": "n3_http_ev",
+        "type": "http in",
+        "z": "n3_tab",
+        "name": "GET events",
+        "url": "/api/nhom2/tumat/events",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 140,
+        "y": 660,
+        "wires": [
+            [
+                "n3_fn_ev_req"
+            ]
+        ]
+    },
+    {
+        "id": "n3_inj_ev",
+        "type": "inject",
+        "z": "n3_tab",
+        "name": "Moi 60 s",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "60",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 6,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 130,
+        "y": 700,
+        "wires": [
+            [
+                "n3_fn_ev_req"
+            ]
+        ]
+    },
+    {
+        "id": "n3_fn_ev_req",
+        "type": "function",
+        "z": "n3_tab",
+        "name": "Tham so su kien",
+        "func": "// Truy van su kien gan nhat: HTTP GET /api/nhom2/tumat/events?limit=50, hoac lam moi bang dashboard\nconst q = (msg.req && msg.req.query) || {};\nlet limit = parseInt(q.limit, 10);\nif (Number.isNaN(limit)) limit = 50;\nlimit = Math.min(500, Math.max(1, limit));\nmsg.purpose = msg.req ? \"http\" : \"ui\";\nmsg.params = { $limit: msg.req ? limit : 30 };\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 360,
+        "y": 680,
+        "wires": [
+            [
+                "n3_sql_ev"
+            ]
+        ]
+    },
+    {
+        "id": "n3_sql_ev",
+        "type": "sqlite",
+        "z": "n3_tab",
+        "mydb": "n3_db",
+        "sqlquery": "prepared",
+        "sql": "SELECT id, ts, source, type, detail FROM events ORDER BY id DESC LIMIT $limit",
+        "name": "Query su kien",
+        "x": 570,
+        "y": 680,
+        "wires": [
+            [
+                "n3_fn_ev_pack"
+            ]
+        ]
+    },
+    {
+        "id": "n3_fn_ev_pack",
+        "type": "function",
+        "z": "n3_tab",
+        "name": "Dong goi su kien",
+        "func": "// Output 1: HTTP response. Output 2: bang su kien tren dashboard\nconst rows = Array.isArray(msg.payload) ? msg.payload : [];\nif (msg.purpose === \"http\") {\n    msg.payload = { ok: true, count: rows.length, events: rows };\n    msg.statusCode = 200;\n    msg.headers = {\n        \"Content-Type\": \"application/json\",\n        \"Access-Control-Allow-Origin\": \"*\",\n        \"Cache-Control\": \"no-store\"\n    };\n    delete msg.params;\n    return [msg, null];\n}\nconst table = rows.map(function (r) {\n    const dt = new Date(r.ts);\n    return {\n        \"Thời gian\": dt.toLocaleDateString(\"vi-VN\") + \" \" + dt.toLocaleTimeString(\"vi-VN\"),\n        \"Nguồn\": r.source,\n        \"Sự kiện\": r.type,\n        \"Chi tiết\": r.detail || \"\"\n    };\n});\nreturn [null, { payload: table, action: \"replace\" }];\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 780,
+        "y": 680,
+        "wires": [
+            [
+                "n3_http_res"
+            ],
+            [
+                "n3_ui_table"
+            ]
+        ]
+    },
+    {
+        "id": "n3_c5",
+        "type": "comment",
+        "z": "n3_tab",
+        "name": "5. Dashboard 2: http://127.0.0.1:1880/dashboard/tumat",
+        "info": "",
+        "x": 230,
+        "y": 780,
+        "wires": []
+    },
+    {
+        "id": "n3_mqtt_cmd",
+        "type": "mqtt out",
+        "z": "n3_tab",
+        "name": "Lenh control",
+        "topic": "iot/smartfridge/esp32/control",
+        "qos": "0",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "n2_broker_emqx",
+        "x": 560,
+        "y": 820,
+        "wires": []
+    },
+    {
+        "id": "n3_ui_base",
+        "type": "ui-base",
+        "name": "Tu mat nhom 2",
+        "path": "/dashboard",
+        "appIcon": "",
+        "includeClientData": true,
+        "acceptsClientConfig": [
+            "ui-notification",
+            "ui-control"
+        ],
+        "showPathInSidebar": false,
+        "headerContent": "page",
+        "navigationStyle": "default",
+        "titleBarStyle": "default",
+        "showReconnectNotification": true,
+        "notificationDisplayTime": 1,
+        "showDisconnectNotification": true,
+        "allowInstall": false
+    },
+    {
+        "id": "n3_ui_theme",
+        "type": "ui-theme",
+        "name": "Tu mat",
+        "colors": {
+            "surface": "#0f766e",
+            "primary": "#0d74ce",
+            "bgPage": "#f1f5f9",
+            "groupBg": "#ffffff",
+            "groupOutline": "#cbd5e1"
+        },
+        "sizes": {
+            "density": "default",
+            "pagePadding": "12px",
+            "groupGap": "12px",
+            "groupBorderRadius": "6px",
+            "widgetGap": "12px"
+        }
+    },
+    {
+        "id": "n3_ui_page",
+        "type": "ui-page",
+        "name": "Tủ mát nhóm 2",
+        "ui": "n3_ui_base",
+        "path": "/tumat",
+        "icon": "fridge",
+        "layout": "grid",
+        "theme": "n3_ui_theme",
+        "breakpoints": [
+            {
+                "name": "Default",
+                "px": 0,
+                "cols": 3
+            },
+            {
+                "name": "Tablet",
+                "px": 576,
+                "cols": 6
+            },
+            {
+                "name": "Small Desktop",
+                "px": 768,
+                "cols": 9
+            },
+            {
+                "name": "Desktop",
+                "px": 1024,
+                "cols": 12
+            }
+        ],
+        "order": 1,
+        "className": "",
+        "visible": "true",
+        "disabled": "false"
+    },
+    {
+        "id": "n3_g_now",
+        "type": "ui-group",
+        "name": "Hiện tại",
+        "page": "n3_ui_page",
+        "width": "4",
+        "height": "1",
+        "order": 1,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default",
+        "keepLoaded": false,
+        "tab": ""
+    },
+    {
+        "id": "n3_g_hist",
+        "type": "ui-group",
+        "name": "Lịch sử 2 giờ (SQLite)",
+        "page": "n3_ui_page",
+        "width": "8",
+        "height": "1",
+        "order": 2,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default",
+        "keepLoaded": false,
+        "tab": ""
+    },
+    {
+        "id": "n3_g_bar",
+        "type": "ui-group",
+        "name": "Số lần mở cửa / giờ (24 h)",
+        "page": "n3_ui_page",
+        "width": "6",
+        "height": "1",
+        "order": 3,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default",
+        "keepLoaded": false,
+        "tab": ""
+    },
+    {
+        "id": "n3_g_ev",
+        "type": "ui-group",
+        "name": "Sự kiện gần nhất",
+        "page": "n3_ui_page",
+        "width": "6",
+        "height": "1",
+        "order": 4,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default",
+        "keepLoaded": false,
+        "tab": ""
+    },
+    {
+        "id": "n3_ui_core",
+        "type": "ui-text",
+        "z": "n3_tab",
+        "group": "n3_g_now",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "name": "",
+        "label": "Nhiệt lõi",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#717171",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 620,
+        "y": 860,
+        "wires": []
+    },
+    {
+        "id": "n3_ui_door",
+        "type": "ui-text",
+        "z": "n3_tab",
+        "group": "n3_g_now",
+        "order": 2,
+        "width": 0,
+        "height": 0,
+        "name": "",
+        "label": "Nhiệt cửa",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#717171",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 620,
+        "y": 900,
+        "wires": []
+    },
+    {
+        "id": "n3_ui_delta",
+        "type": "ui-text",
+        "z": "n3_tab",
+        "group": "n3_g_now",
+        "order": 3,
+        "width": 0,
+        "height": 0,
+        "name": "",
+        "label": "Chênh lệch Δ",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#717171",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 620,
+        "y": 940,
+        "wires": []
+    },
+    {
+        "id": "n3_ui_doorst",
+        "type": "ui-text",
+        "z": "n3_tab",
+        "group": "n3_g_now",
+        "order": 4,
+        "width": 0,
+        "height": 0,
+        "name": "",
+        "label": "Cửa",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#717171",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 620,
+        "y": 980,
+        "wires": []
+    },
+    {
+        "id": "n3_ui_alarm",
+        "type": "ui-text",
+        "z": "n3_tab",
+        "group": "n3_g_now",
+        "order": 5,
+        "width": 0,
+        "height": 0,
+        "name": "",
+        "label": "Cảnh báo",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#717171",
+        "wrapText": false,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 620,
+        "y": 1020,
+        "wires": []
+    },
+    {
+        "id": "n3_ui_th",
+        "type": "ui-text",
+        "z": "n3_tab",
+        "group": "n3_g_now",
+        "order": 6,
+        "width": 0,
+        "height": 0,
+        "name": "",
+        "label": "Ngưỡng",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#717171",
+        "wrapText": true,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 620,
+        "y": 1060,
+        "wires": []
+    },
+    {
+        "id": "n3_ui_ack",
+        "type": "ui-button",
+        "z": "n3_tab",
+        "group": "n3_g_now",
+        "name": "",
+        "label": "ACK (tắt còi)",
+        "order": 7,
+        "width": "2",
+        "height": "1",
+        "emulateClick": false,
+        "tooltip": "",
+        "color": "",
+        "bgcolor": "#dc2626",
+        "className": "",
+        "icon": "",
+        "iconPosition": "left",
+        "payload": "ACK",
+        "payloadType": "str",
+        "topic": "topic",
+        "topicType": "msg",
+        "buttonColor": "",
+        "textColor": "",
+        "iconColor": "",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "pointerdownPayload": "",
+        "pointerdownPayloadType": "str",
+        "enablePointerup": false,
+        "pointerupPayload": "",
+        "pointerupPayloadType": "str",
+        "x": 330,
+        "y": 800,
+        "wires": [
+            [
+                "n3_mqtt_cmd"
+            ]
+        ]
+    },
+    {
+        "id": "n3_ui_reset",
+        "type": "ui-button",
+        "z": "n3_tab",
+        "group": "n3_g_now",
+        "name": "",
+        "label": "RESET_ACK",
+        "order": 8,
+        "width": "2",
+        "height": "1",
+        "emulateClick": false,
+        "tooltip": "",
+        "color": "",
+        "bgcolor": "#64748b",
+        "className": "",
+        "icon": "",
+        "iconPosition": "left",
+        "payload": "RESET_ACK",
+        "payloadType": "str",
+        "topic": "topic",
+        "topicType": "msg",
+        "buttonColor": "",
+        "textColor": "",
+        "iconColor": "",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "pointerdownPayload": "",
+        "pointerdownPayloadType": "str",
+        "enablePointerup": false,
+        "pointerupPayload": "",
+        "pointerupPayloadType": "str",
+        "x": 330,
+        "y": 840,
+        "wires": [
+            [
+                "n3_mqtt_cmd"
+            ]
+        ]
+    },
+    {
+        "type": "ui-chart",
+        "z": "n3_tab",
+        "xAxisLabel": "",
+        "xAxisFormat": "",
+        "xAxisFormatType": "auto",
+        "xmin": "",
+        "xmax": "",
+        "yAxisProperty": "",
+        "yAxisPropertyType": "property",
+        "ymin": "",
+        "ymax": "",
+        "bins": 10,
+        "action": "replace",
+        "stackSeries": false,
+        "pointShape": "circle",
+        "pointRadius": 2,
+        "showLegend": true,
+        "removeOlder": 1,
+        "removeOlderUnit": "86400",
+        "removeOlderPoints": "",
+        "colors": [
+            "#0095FF",
+            "#F97316",
+            "#FF7F0E",
+            "#2CA02C",
+            "#A347E1",
+            "#D62728",
+            "#FF9896",
+            "#9467BD",
+            "#C5B0D5"
+        ],
+        "textColor": [
+            "#666666"
+        ],
+        "textColorDefault": true,
+        "gridColor": [
+            "#e5e5e5"
+        ],
+        "gridColorDefault": true,
+        "className": "",
+        "interpolation": "linear",
+        "wires": [
+            []
+        ],
+        "id": "n3_ui_chart_line",
+        "group": "n3_g_hist",
+        "name": "Nhiet loi va cua",
+        "label": "Nhiệt độ trung bình mỗi phút (°C): core = lõi, door = cửa",
+        "order": 1,
+        "chartType": "line",
+        "category": "[\"core\",\"door\"]",
+        "categoryType": "json",
+        "xAxisProperty": "t",
+        "xAxisPropertyType": "property",
+        "xAxisType": "time",
+        "yAxisLabel": "°C",
+        "width": "8",
+        "height": "6",
+        "x": 1460,
+        "y": 560
+    },
+    {
+        "type": "ui-chart",
+        "z": "n3_tab",
+        "xAxisLabel": "",
+        "xAxisFormat": "",
+        "xAxisFormatType": "auto",
+        "xmin": "",
+        "xmax": "",
+        "yAxisProperty": "open",
+        "yAxisPropertyType": "property",
+        "ymin": "",
+        "ymax": "",
+        "bins": 10,
+        "action": "replace",
+        "stackSeries": false,
+        "pointShape": "circle",
+        "pointRadius": 2,
+        "showLegend": true,
+        "removeOlder": 1,
+        "removeOlderUnit": "86400",
+        "removeOlderPoints": "",
+        "colors": [
+            "#0095FF",
+            "#F97316",
+            "#FF7F0E",
+            "#2CA02C",
+            "#A347E1",
+            "#D62728",
+            "#FF9896",
+            "#9467BD",
+            "#C5B0D5"
+        ],
+        "textColor": [
+            "#666666"
+        ],
+        "textColorDefault": true,
+        "gridColor": [
+            "#e5e5e5"
+        ],
+        "gridColorDefault": true,
+        "className": "",
+        "interpolation": "linear",
+        "wires": [
+            []
+        ],
+        "id": "n3_ui_chart_bar",
+        "group": "n3_g_bar",
+        "name": "Mo cua moi gio",
+        "label": "Số lần mở cửa",
+        "order": 1,
+        "chartType": "bar",
+        "category": "Mở cửa",
+        "categoryType": "str",
+        "xAxisProperty": "label",
+        "xAxisPropertyType": "property",
+        "xAxisType": "category",
+        "yAxisLabel": "lần",
+        "width": "6",
+        "height": "5",
+        "x": 1450,
+        "y": 600
+    },
+    {
+        "id": "n3_ui_table",
+        "type": "ui-table",
+        "z": "n3_tab",
+        "group": "n3_g_ev",
+        "name": "Bang su kien",
+        "label": "",
+        "order": 1,
+        "width": "6",
+        "height": "8",
+        "maxrows": 10,
+        "passthru": false,
+        "autocols": true,
+        "showSearch": true,
+        "deselect": true,
+        "selectionType": "none",
+        "columns": [],
+        "mobileBreakpoint": "sm",
+        "mobileBreakpointType": "defaults",
+        "action": "replace",
+        "className": "",
+        "x": 1010,
+        "y": 700,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tg_tab",
+        "type": "tab",
+        "label": "Telegram canh bao tu mat",
+        "disabled": false,
+        "info": "Telegram 2 chieu cho tu mat (khong can node bot, goi thang HTTP API).\n\nBien moi truong (bat buoc, KHONG ghi token vao flow):\n- TELEGRAM_BOT_TOKEN: token tu @BotFather\n- TELEGRAM_CHAT_ID: chat id duoc phep (vd 8799530735)\n- TELEGRAM_API_BASE (tuy chon): mac dinh https://api.telegram.org, dat http://127.0.0.1:8081 de test gia lap\n\nCanh bao: chi theo ban tin source=wokwi; ma alarm COOLING_INEFFECTIVE, DOOR_OPEN_TOO_LONG, DOOR_SEAL_LEAK, SENSOR_ERROR;\nnguong lay tu thresholds trong ban tin. Gui khi trang thai doi va khi het su co.\n\nLenh: /status /ack /reset /setnguong <so> /setgioang <so> /setcua <giay> /setthoigian <giay> /help"
+    },
+    {
+        "id": "tg_broker",
+        "type": "mqtt-broker",
+        "name": "EMQX public",
+        "broker": "broker.emqx.io",
+        "port": "1883",
+        "clientid": "",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "tg_comment",
+        "type": "comment",
+        "z": "tg_tab",
+        "name": "Token qua bien moi truong TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID",
+        "info": "Telegram 2 chieu cho tu mat (khong can node bot, goi thang HTTP API).\n\nBien moi truong (bat buoc, KHONG ghi token vao flow):\n- TELEGRAM_BOT_TOKEN: token tu @BotFather\n- TELEGRAM_CHAT_ID: chat id duoc phep (vd 8799530735)\n- TELEGRAM_API_BASE (tuy chon): mac dinh https://api.telegram.org, dat http://127.0.0.1:8081 de test gia lap\n\nCanh bao: chi theo ban tin source=wokwi; ma alarm COOLING_INEFFECTIVE, DOOR_OPEN_TOO_LONG, DOOR_SEAL_LEAK, SENSOR_ERROR;\nnguong lay tu thresholds trong ban tin. Gui khi trang thai doi va khi het su co.\n\nLenh: /status /ack /reset /setnguong <so> /setgioang <so> /setcua <giay> /setthoigian <giay> /help",
+        "x": 330,
+        "y": 40,
+        "wires": []
+    },
+    {
+        "id": "tg_c1",
+        "type": "comment",
+        "z": "tg_tab",
+        "name": "1. Canh bao tu ban tin Wokwi",
+        "info": "",
+        "x": 160,
+        "y": 100,
+        "wires": []
+    },
+    {
+        "id": "tg_mqtt_in",
+        "type": "mqtt in",
+        "z": "tg_tab",
+        "name": "Telemetry tu mat",
+        "topic": "iot/smartfridge/esp32/telemetry",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "tg_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 160,
+        "y": 140,
+        "wires": [
+            [
+                "tg_detect"
+            ]
+        ]
+    },
+    {
+        "id": "tg_inj_hot",
+        "type": "inject",
+        "z": "tg_tab",
+        "name": "Thu qua nhiet",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"device\": \"esp32_tumat\", \"source\": \"wokwi\", \"temperature\": 9.2, \"tempCore\": 9.2, \"tempDoor\": 9.8, \"tempDelta\": 0.6, \"doorSensorOk\": true, \"cooling\": \"ON\", \"buzzer\": \"ON\", \"doorStatus\": \"CLOSED\", \"doorLeft\": \"CLOSED\", \"doorRight\": \"CLOSED\", \"alarm\": \"COOLING_INEFFECTIVE\", \"alarm_acknowledged\": false, \"alert\": \"HIGH TEMPERATURE – COOLING INEFFECTIVE\", \"sealSuspectSec\": 0, \"thresholds\": {\"tempHigh\": 7.0, \"sealDelta\": 3.0, \"doorOpenSec\": 15, \"sealLeakSec\": 120}}",
+        "payloadType": "json",
+        "x": 140,
+        "y": 180,
+        "wires": [
+            [
+                "tg_detect"
+            ]
+        ]
+    },
+    {
+        "id": "tg_inj_door",
+        "type": "inject",
+        "z": "tg_tab",
+        "name": "Thu cua mo",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"device\": \"esp32_tumat\", \"source\": \"wokwi\", \"temperature\": 4.1, \"tempCore\": 4.1, \"tempDoor\": 12.0, \"tempDelta\": 7.9, \"doorSensorOk\": true, \"cooling\": \"ON\", \"buzzer\": \"OFF\", \"doorStatus\": \"OPEN\", \"doorLeft\": \"OPEN\", \"doorRight\": \"CLOSED\", \"alarm\": \"NONE\", \"alarm_acknowledged\": false, \"alert\": \"NORMAL\", \"sealSuspectSec\": 0, \"thresholds\": {\"tempHigh\": 7.0, \"sealDelta\": 3.0, \"doorOpenSec\": 15, \"sealLeakSec\": 120}}",
+        "payloadType": "json",
+        "x": 130,
+        "y": 220,
+        "wires": [
+            [
+                "tg_detect"
+            ]
+        ]
+    },
+    {
+        "id": "tg_inj_late",
+        "type": "inject",
+        "z": "tg_tab",
+        "name": "Thu cua mo qua lau",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"device\": \"esp32_tumat\", \"source\": \"wokwi\", \"temperature\": 4.1, \"tempCore\": 4.1, \"tempDoor\": 12.0, \"tempDelta\": 7.9, \"doorSensorOk\": true, \"cooling\": \"ON\", \"buzzer\": \"ON\", \"doorStatus\": \"OPEN\", \"doorLeft\": \"OPEN\", \"doorRight\": \"CLOSED\", \"alarm\": \"DOOR_OPEN_TOO_LONG\", \"alarm_acknowledged\": false, \"alert\": \"DOOR OPEN > 15s – CLOSE DOOR\", \"sealSuspectSec\": 0, \"thresholds\": {\"tempHigh\": 7.0, \"sealDelta\": 3.0, \"doorOpenSec\": 15, \"sealLeakSec\": 120}}",
+        "payloadType": "json",
+        "x": 150,
+        "y": 260,
+        "wires": [
+            [
+                "tg_detect"
+            ]
+        ]
+    },
+    {
+        "id": "tg_inj_seal",
+        "type": "inject",
+        "z": "tg_tab",
+        "name": "Thu ho gioang",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"device\": \"esp32_tumat\", \"source\": \"wokwi\", \"temperature\": 4.1, \"tempCore\": 4.1, \"tempDoor\": 8.6, \"tempDelta\": 4.5, \"doorSensorOk\": true, \"cooling\": \"ON\", \"buzzer\": \"ON\", \"doorStatus\": \"CLOSED\", \"doorLeft\": \"CLOSED\", \"doorRight\": \"CLOSED\", \"alarm\": \"DOOR_SEAL_LEAK\", \"alarm_acknowledged\": false, \"alert\": \"DOOR SEAL LEAK – CHECK GASKET\", \"sealSuspectSec\": 125, \"thresholds\": {\"tempHigh\": 7.0, \"sealDelta\": 3.0, \"doorOpenSec\": 15, \"sealLeakSec\": 120}}",
+        "payloadType": "json",
+        "x": 140,
+        "y": 300,
+        "wires": [
+            [
+                "tg_detect"
+            ]
+        ]
+    },
+    {
+        "id": "tg_inj_ok",
+        "type": "inject",
+        "z": "tg_tab",
+        "name": "Thu tro lai binh thuong",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"device\": \"esp32_tumat\", \"source\": \"wokwi\", \"temperature\": 4.1, \"tempCore\": 4.1, \"tempDoor\": 5.0, \"tempDelta\": 0.9, \"doorSensorOk\": true, \"cooling\": \"ON\", \"buzzer\": \"OFF\", \"doorStatus\": \"CLOSED\", \"doorLeft\": \"CLOSED\", \"doorRight\": \"CLOSED\", \"alarm\": \"NONE\", \"alarm_acknowledged\": false, \"alert\": \"NORMAL\", \"sealSuspectSec\": 0, \"thresholds\": {\"tempHigh\": 7.0, \"sealDelta\": 3.0, \"doorOpenSec\": 15, \"sealLeakSec\": 120}}",
+        "payloadType": "json",
+        "x": 170,
+        "y": 340,
+        "wires": [
+            [
+                "tg_detect"
+            ]
+        ]
+    },
+    {
+        "id": "tg_detect",
+        "type": "function",
+        "z": "tg_tab",
+        "name": "Phat hien canh bao",
+        "func": "// ---- Cau hinh Telegram: CHI lay tu bien moi truong ----\n// KHONG ghi token vao day. Dat TELEGRAM_BOT_TOKEN va TELEGRAM_CHAT_ID truoc khi chay node-red.\n// TELEGRAM_API_BASE (tuy chon) dung de tro toi server gia lap khi test.\nfunction tgConfig() {\n    const token = String(env.get(\"TELEGRAM_BOT_TOKEN\") || \"\").trim();\n    const chatId = String(env.get(\"TELEGRAM_CHAT_ID\") || \"\").trim();\n    const base = String(env.get(\"TELEGRAM_API_BASE\") || \"https://api.telegram.org\").trim().replace(/\\/+$/, \"\");\n    return { token: token, chatId: chatId, base: base, ok: token.length > 10 && chatId.length > 0 };\n}\nfunction tgSend(cfg, text) {\n    return {\n        url: cfg.base + \"/bot\" + cfg.token + \"/sendMessage\",\n        method: \"POST\",\n        headers: { \"Content-Type\": \"application/json\" },\n        requestTimeout: 15000,\n        payload: { chat_id: cfg.chatId, text: text, parse_mode: \"HTML\", disable_web_page_preview: true }\n    };\n}\nfunction esc(value) {\n    return String(value === null || value === undefined ? \"\" : value)\n        .replace(/&/g, \"&amp;\")\n        .replace(/</g, \"&lt;\")\n        .replace(/>/g, \"&gt;\");\n}\nfunction asNumber(value) {\n    if (value === null || value === undefined || value === \"\") return null;\n    const n = Number(value);\n    return Number.isNaN(n) ? null : n;\n}\nfunction isOpen(value) {\n    return String(value || \"\").toUpperCase() === \"OPEN\";\n}\nfunction fmtC(v) {\n    return v === null ? \"không rõ\" : (Math.round(v * 10) / 10).toFixed(1) + \" °C\";\n}\n// Khoi thong tin tu mat dung chung cho canh bao va /status\nfunction describe(data) {\n    const th = (data && data.thresholds) || {};\n    const core = asNumber(data.tempCore !== undefined ? data.tempCore : data.temperature);\n    const door = asNumber(data.tempDoor);\n    let delta = asNumber(data.tempDelta);\n    if (delta === null && core !== null && door !== null) delta = door - core;\n    const lines = [];\n    lines.push(\"Nhiệt lõi: \" + (core === null ? \"không đọc được\" : fmtC(core)));\n    lines.push(\"Nhiệt cửa: \" + (door === null ? (data.doorSensorOk === false ? \"mất cảm biến\" : \"không rõ\") : fmtC(door)) +\n        (delta === null ? \"\" : \" (Δ \" + (delta >= 0 ? \"+\" : \"\") + delta.toFixed(1) + \" °C)\"));\n    const open = isOpen(data.doorLeft) || isOpen(data.doorRight) || isOpen(data.doorStatus) || isOpen(data.door);\n    lines.push(\"Cửa: \" + (open ? \"MỞ\" : \"ĐÓNG\"));\n    lines.push(\"Cảnh báo: \" + esc(data.alarm || data.alert || \"?\") + (data.alarm_acknowledged ? \" (đã ACK, còi tắt)\" : \"\"));\n    lines.push(\"Máy nén: \" + esc(data.cooling || \"?\") + \" | Còi: \" + esc(data.buzzer || \"?\"));\n    if (data.thresholds) {\n        lines.push(\"Ngưỡng: quá nhiệt > \" + esc(th.tempHigh) + \" °C, gioăng Δ > \" + esc(th.sealDelta) +\n            \" °C trong \" + esc(th.sealLeakSec) + \" s, cửa mở > \" + esc(th.doorOpenSec) + \" s\");\n    }\n    if (data.dataSource === \"3d\") {\n        lines.push(\"Nguồn: mạch đang phản chiếu trang 3D\");\n    }\n    return lines;\n}\n// ---- Phat hien canh bao tu ban tin Wokwi ----\n// Output 1: tin nhan sendMessage (canh bao / xac nhan doi nguong).\nconst cfg = tgConfig();\n\nlet data = msg.payload;\nif (typeof data === \"string\") {\n    try { data = JSON.parse(data); } catch (e) { return null; }\n}\nif (!data || typeof data !== \"object\" || Array.isArray(data)) {\n    return null;\n}\n// Chi ban tin cua mach Wokwi moi dieu khien canh bao (trang 3D va ban tin chuyen tiep bi bo qua),\n// tranh viec hai nguon bao cua khac nhau lam tin \"cua mo\" gui lap lai.\nif (data.source !== \"wokwi\") {\n    return null;\n}\n\nconst now = Date.now();\nflow.set(\"tgLatest\", data);\nflow.set(\"tgLatestAt\", now);\nflow.set(\"tgLatestRetained\", msg.retain === true);\n\nconst out = [];\n\n// Xac nhan lenh doi nguong dang cho\nconst pend = flow.get(\"tgPending\");\n// Cho tin Da gui/dang cho di truoc tin xac nhan (telemetry SET_OK den rat nhanh).\nif (pend && msg.retain !== true && (now - pend.at) >= 400) {\n    const th = data.thresholds || {};\n    const status = String(data.cmdStatus || \"\");\n    if (status.indexOf(\"SET_ERR\") === 0) {\n        out.push(tgSend(cfg, \"❌ Mạch từ chối lệnh: <code>\" + esc(status) + \"</code>\"));\n        flow.set(\"tgPending\", null);\n    } else if (asNumber(th[pend.field]) !== null && Math.abs(asNumber(th[pend.field]) - pend.value) < 0.051) {\n        out.push(tgSend(cfg, \"✅ Mạch đã áp dụng \" + esc(pend.label) + \" = <b>\" + esc(pend.value) + \"</b>\" + esc(pend.unit)));\n        flow.set(\"tgPending\", null);\n    }\n}\n\nconst th = data.thresholds || {};\nconst tempHigh = asNumber(th.tempHigh) !== null ? asNumber(th.tempHigh) : 7;\nconst doorSec = asNumber(th.doorOpenSec) !== null ? asNumber(th.doorOpenSec) : 15;\nconst sealDelta = asNumber(th.sealDelta) !== null ? asNumber(th.sealDelta) : 3;\nconst temp = asNumber(data.tempCore !== undefined ? data.tempCore : data.temperature);\nconst alarm = String(data.alarm || \"\");\nconst alertText = String(data.alert || \"\");\nconst hasAlarmField = data.alarm !== undefined;\nconst doorOpen = isOpen(data.doorLeft) || isOpen(data.doorRight) || isOpen(data.doorStatus) || isOpen(data.door);\n\n// Dem thoi gian cua mo (chi dung cho firmware cu khong co field alarm)\nlet openedAt = flow.get(\"tgDoorOpenedAt\");\nif (doorOpen) {\n    if (!openedAt) openedAt = now;\n} else {\n    openedAt = null;\n}\nflow.set(\"tgDoorOpenedAt\", openedAt);\nconst openForMs = openedAt ? now - openedAt : 0;\n\n// Firmware moi: lay theo ma alarm. COOLING_INEFFECTIVE uu tien cao nhat nen khi\n// trung su co, firmware ghep vao alert (\"HIGH TEMPERATURE & DOOR OPEN > 15s\" / \"& DOOR SEAL LEAK\").\nconst hot = hasAlarmField ? alarm === \"COOLING_INEFFECTIVE\" : (temp !== null && temp > tempHigh);\nconst doorLate = doorOpen && (hasAlarmField\n    ? (alarm === \"DOOR_OPEN_TOO_LONG\" || (alarm === \"COOLING_INEFFECTIVE\" && /DOOR OPEN >/i.test(alertText)))\n    : openForMs >= doorSec * 1000);\nconst seal = hasAlarmField && (alarm === \"DOOR_SEAL_LEAK\" || (alarm === \"COOLING_INEFFECTIVE\" && /SEAL LEAK/i.test(alertText)));\nconst sensor = alarm === \"SENSOR_ERROR\";\n\nconst cur = { hot: hot, door: doorOpen, doorLate: doorLate, seal: seal, sensor: sensor };\nconst names = {\n    hot: \"Quá nhiệt (> \" + tempHigh + \" °C)\",\n    door: \"Cửa đang mở\",\n    doorLate: \"Cửa mở quá \" + doorSec + \" giây\",\n    seal: \"Hở gioăng cửa (Δ > \" + sealDelta + \" °C khi cửa đóng\" + (asNumber(th.sealLeakSec) !== null ? \" quá \" + asNumber(th.sealLeakSec) + \" s\" : \"\") + \")\",\n    sensor: \"Mất cảm biến nhiệt lõi\"\n};\nconst clearedNames = {\n    hot: \"hết quá nhiệt\",\n    door: \"cửa đã đóng\",\n    doorLate: \"\",\n    seal: \"hết rò gioăng\",\n    sensor: \"cảm biến lõi đọc lại được\"\n};\n\nconst prev = flow.get(\"tgAlarm2\");\nflow.set(\"tgAlarm2\", cur);\n\nconst activeNames = Object.keys(cur).filter((k) => cur[k]).map((k) => names[k]);\nconst hasAlarm = hot || doorOpen || seal || sensor;\nnode.status({\n    fill: hasAlarm ? \"red\" : \"green\",\n    shape: \"dot\",\n    text: (temp === null ? \"?\" : temp + \"C\") + \" | \" + (hasAlarm ? activeNames.join(\", \") : \"binh thuong\") + (cfg.ok ? \"\" : \" | CHUA CO TOKEN\")\n});\n\n// Ban tin retained (nhan lai khi vua ket noi) hoac lan dau: chi nho trang thai, khong gui\nif (msg.retain === true || !prev) {\n    return out.length && cfg.ok ? [out] : null;\n}\n\nconst events = Object.keys(cur).filter((k) => cur[k] && !prev[k]).map((k) => names[k]);\nconst resolved = Object.keys(cur).filter((k) => !cur[k] && prev[k] && clearedNames[k]).map((k) => clearedNames[k]);\nconst hadAlarm = prev.hot || prev.door || prev.seal || prev.sensor;\nconst allClear = hadAlarm && !hasAlarm;\n\nif (events.length || (resolved.length && (allClear || resolved.indexOf(\"hết rò gioăng\") >= 0 || resolved.indexOf(\"hết quá nhiệt\") >= 0))) {\n    const lines = [];\n    if (allClear) {\n        lines.push(\"<b>✅ TỦ MÁT TRỞ LẠI BÌNH THƯỜNG</b>\");\n        lines.push(\"Đã hết: \" + esc(resolved.join(\", \")));\n    } else {\n        lines.push(events.length ? \"<b>⚠️ CẢNH BÁO TỦ MÁT</b>\" : \"<b>ℹ️ CẬP NHẬT TỦ MÁT</b>\");\n        if (events.length) lines.push(\"Sự cố mới: \" + esc(events.join(\", \")));\n        if (resolved.length) lines.push(\"Đã hết: \" + esc(resolved.join(\", \")));\n        lines.push(\"Đang cảnh báo: \" + esc(activeNames.join(\", \")));\n    }\n    describe(data).forEach((l) => lines.push(l));\n    if (doorOpen && openForMs > 0) lines.push(\"Cửa đã mở: \" + Math.round(openForMs / 1000) + \" giây\");\n    if (hasAlarm && !data.alarm_acknowledged && (hot || doorLate || seal || sensor)) lines.push(\"Gõ /ack để tắt còi.\");\n    out.push(tgSend(cfg, lines.join(\"\\n\")));\n}\n\nif (!cfg.ok) {\n    if (out.length && !flow.get(\"tgNeedConfig\")) {\n        flow.set(\"tgNeedConfig\", true);\n        node.warn(\"Chua cau hinh Telegram: dat bien moi truong TELEGRAM_BOT_TOKEN va TELEGRAM_CHAT_ID roi khoi dong lai Node-RED.\");\n    }\n    return null;\n}\nflow.set(\"tgNeedConfig\", false);\nreturn out.length ? [out] : null;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 420,
+        "y": 220,
+        "wires": [
+            [
+                "tg_http"
+            ]
+        ]
+    },
+    {
+        "id": "tg_http",
+        "type": "http request",
+        "z": "tg_tab",
+        "name": "Gui Telegram",
+        "method": "use",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 900,
+        "y": 220,
+        "wires": [
+            [
+                "tg_result"
+            ]
+        ]
+    },
+    {
+        "id": "tg_result",
+        "type": "function",
+        "z": "tg_tab",
+        "name": "Ket qua Telegram",
+        "func": "if (msg.statusCode === 200 && msg.payload && msg.payload.ok) {\n    node.status({ fill: \"green\", shape: \"dot\", text: \"da gui \" + new Date().toLocaleTimeString() });\n    return msg;\n}\nconst detail = (msg.payload && (msg.payload.description || msg.payload.error)) || msg.statusCode || \"loi\";\nnode.status({ fill: \"red\", shape: \"dot\", text: String(detail).slice(0, 40) });\nnode.warn(\"Telegram tu choi sendMessage: \" + (typeof msg.payload === \"object\" ? JSON.stringify(msg.payload) : String(msg.payload)).replace(/bot[0-9]+:[A-Za-z0-9_-]+/g, \"bot***\"));\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1090,
+        "y": 220,
+        "wires": [
+            [
+                "tg_debug"
+            ]
+        ]
+    },
+    {
+        "id": "tg_debug",
+        "type": "debug",
+        "z": "tg_tab",
+        "name": "Telegram response",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 1290,
+        "y": 220,
+        "wires": []
+    },
+    {
+        "id": "tg_c2",
+        "type": "comment",
+        "z": "tg_tab",
+        "name": "2. Nhan lenh: getUpdates moi 3 s",
+        "info": "",
+        "x": 170,
+        "y": 420,
+        "wires": []
+    },
+    {
+        "id": "tg_inj_poll",
+        "type": "inject",
+        "z": "tg_tab",
+        "name": "Moi 3 s",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "3",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 2,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 130,
+        "y": 460,
+        "wires": [
+            [
+                "tg_poll"
+            ]
+        ]
+    },
+    {
+        "id": "tg_poll",
+        "type": "function",
+        "z": "tg_tab",
+        "name": "Tao request getUpdates",
+        "func": "// ---- Cau hinh Telegram: CHI lay tu bien moi truong ----\n// KHONG ghi token vao day. Dat TELEGRAM_BOT_TOKEN va TELEGRAM_CHAT_ID truoc khi chay node-red.\n// TELEGRAM_API_BASE (tuy chon) dung de tro toi server gia lap khi test.\nfunction tgConfig() {\n    const token = String(env.get(\"TELEGRAM_BOT_TOKEN\") || \"\").trim();\n    const chatId = String(env.get(\"TELEGRAM_CHAT_ID\") || \"\").trim();\n    const base = String(env.get(\"TELEGRAM_API_BASE\") || \"https://api.telegram.org\").trim().replace(/\\/+$/, \"\");\n    return { token: token, chatId: chatId, base: base, ok: token.length > 10 && chatId.length > 0 };\n}\nfunction tgSend(cfg, text) {\n    return {\n        url: cfg.base + \"/bot\" + cfg.token + \"/sendMessage\",\n        method: \"POST\",\n        headers: { \"Content-Type\": \"application/json\" },\n        requestTimeout: 15000,\n        payload: { chat_id: cfg.chatId, text: text, parse_mode: \"HTML\", disable_web_page_preview: true }\n    };\n}\nfunction esc(value) {\n    return String(value === null || value === undefined ? \"\" : value)\n        .replace(/&/g, \"&amp;\")\n        .replace(/</g, \"&lt;\")\n        .replace(/>/g, \"&gt;\");\n}\nfunction asNumber(value) {\n    if (value === null || value === undefined || value === \"\") return null;\n    const n = Number(value);\n    return Number.isNaN(n) ? null : n;\n}\nfunction isOpen(value) {\n    return String(value || \"\").toUpperCase() === \"OPEN\";\n}\nfunction fmtC(v) {\n    return v === null ? \"không rõ\" : (Math.round(v * 10) / 10).toFixed(1) + \" °C\";\n}\n// Khoi thong tin tu mat dung chung cho canh bao va /status\nfunction describe(data) {\n    const th = (data && data.thresholds) || {};\n    const core = asNumber(data.tempCore !== undefined ? data.tempCore : data.temperature);\n    const door = asNumber(data.tempDoor);\n    let delta = asNumber(data.tempDelta);\n    if (delta === null && core !== null && door !== null) delta = door - core;\n    const lines = [];\n    lines.push(\"Nhiệt lõi: \" + (core === null ? \"không đọc được\" : fmtC(core)));\n    lines.push(\"Nhiệt cửa: \" + (door === null ? (data.doorSensorOk === false ? \"mất cảm biến\" : \"không rõ\") : fmtC(door)) +\n        (delta === null ? \"\" : \" (Δ \" + (delta >= 0 ? \"+\" : \"\") + delta.toFixed(1) + \" °C)\"));\n    const open = isOpen(data.doorLeft) || isOpen(data.doorRight) || isOpen(data.doorStatus) || isOpen(data.door);\n    lines.push(\"Cửa: \" + (open ? \"MỞ\" : \"ĐÓNG\"));\n    lines.push(\"Cảnh báo: \" + esc(data.alarm || data.alert || \"?\") + (data.alarm_acknowledged ? \" (đã ACK, còi tắt)\" : \"\"));\n    lines.push(\"Máy nén: \" + esc(data.cooling || \"?\") + \" | Còi: \" + esc(data.buzzer || \"?\"));\n    if (data.thresholds) {\n        lines.push(\"Ngưỡng: quá nhiệt > \" + esc(th.tempHigh) + \" °C, gioăng Δ > \" + esc(th.sealDelta) +\n            \" °C trong \" + esc(th.sealLeakSec) + \" s, cửa mở > \" + esc(th.doorOpenSec) + \" s\");\n    }\n    if (data.dataSource === \"3d\") {\n        lines.push(\"Nguồn: mạch đang phản chiếu trang 3D\");\n    }\n    return lines;\n}\n// ---- Tao request toi Telegram moi 3 s ----\n// Pha 1 deleteWebhook -> pha 2 getUpdates offset=-1 (bo lenh cu ton dong) -> pha 3 poll lenh moi.\n// Output 1: request getUpdates. Output 2: tin nhan (het han cho xac nhan).\nconst cfg = tgConfig();\nif (!cfg.ok) {\n    node.status({ fill: \"yellow\", shape: \"ring\", text: \"Chua co TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID\" });\n    return null;\n}\nconst now = Date.now();\nconst notes = [];\nconst pend = flow.get(\"tgPending\");\nif (pend && now - pend.at > 25000) {\n    flow.set(\"tgPending\", null);\n    notes.push(tgSend(cfg, \"⌛ Chưa thấy mạch xác nhận \" + esc(pend.label) + \" = \" + esc(pend.value) +\n        \". Kiểm tra mô phỏng Wokwi có đang chạy và kết nối MQTT không.\"));\n}\n\nif (flow.get(\"tgBusy\") && now - (flow.get(\"tgBusyAt\") || 0) < 30000) {\n    return [null, notes.length ? notes : null];\n}\n\nconst phase = flow.get(\"tgPhase\") || \"webhook\";\nconst api = cfg.base + \"/bot\" + cfg.token;\nlet url;\nif (phase === \"webhook\") {\n    url = api + \"/deleteWebhook\";\n} else if (phase === \"skip\") {\n    url = api + \"/getUpdates?offset=-1&timeout=0\";\n} else {\n    url = api + \"/getUpdates?timeout=0&offset=\" + (flow.get(\"tgOffset\") || 0) +\n        \"&allowed_updates=\" + encodeURIComponent('[\"message\"]');\n}\nflow.set(\"tgBusy\", true);\nflow.set(\"tgBusyAt\", now);\nreturn [{ url: url, method: \"GET\", payload: \"\", headers: {}, requestTimeout: 15000, tgPhase: phase }, notes.length ? notes : null];\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 340,
+        "y": 460,
+        "wires": [
+            [
+                "tg_poll_http"
+            ],
+            [
+                "tg_http"
+            ]
+        ]
+    },
+    {
+        "id": "tg_poll_http",
+        "type": "http request",
+        "z": "tg_tab",
+        "name": "getUpdates",
+        "method": "use",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 560,
+        "y": 460,
+        "wires": [
+            [
+                "tg_cmd"
+            ]
+        ]
+    },
+    {
+        "id": "tg_cmd",
+        "type": "function",
+        "z": "tg_tab",
+        "name": "Xu ly lenh",
+        "func": "// ---- Cau hinh Telegram: CHI lay tu bien moi truong ----\n// KHONG ghi token vao day. Dat TELEGRAM_BOT_TOKEN va TELEGRAM_CHAT_ID truoc khi chay node-red.\n// TELEGRAM_API_BASE (tuy chon) dung de tro toi server gia lap khi test.\nfunction tgConfig() {\n    const token = String(env.get(\"TELEGRAM_BOT_TOKEN\") || \"\").trim();\n    const chatId = String(env.get(\"TELEGRAM_CHAT_ID\") || \"\").trim();\n    const base = String(env.get(\"TELEGRAM_API_BASE\") || \"https://api.telegram.org\").trim().replace(/\\/+$/, \"\");\n    return { token: token, chatId: chatId, base: base, ok: token.length > 10 && chatId.length > 0 };\n}\nfunction tgSend(cfg, text) {\n    return {\n        url: cfg.base + \"/bot\" + cfg.token + \"/sendMessage\",\n        method: \"POST\",\n        headers: { \"Content-Type\": \"application/json\" },\n        requestTimeout: 15000,\n        payload: { chat_id: cfg.chatId, text: text, parse_mode: \"HTML\", disable_web_page_preview: true }\n    };\n}\nfunction esc(value) {\n    return String(value === null || value === undefined ? \"\" : value)\n        .replace(/&/g, \"&amp;\")\n        .replace(/</g, \"&lt;\")\n        .replace(/>/g, \"&gt;\");\n}\nfunction asNumber(value) {\n    if (value === null || value === undefined || value === \"\") return null;\n    const n = Number(value);\n    return Number.isNaN(n) ? null : n;\n}\nfunction isOpen(value) {\n    return String(value || \"\").toUpperCase() === \"OPEN\";\n}\nfunction fmtC(v) {\n    return v === null ? \"không rõ\" : (Math.round(v * 10) / 10).toFixed(1) + \" °C\";\n}\n// Khoi thong tin tu mat dung chung cho canh bao va /status\nfunction describe(data) {\n    const th = (data && data.thresholds) || {};\n    const core = asNumber(data.tempCore !== undefined ? data.tempCore : data.temperature);\n    const door = asNumber(data.tempDoor);\n    let delta = asNumber(data.tempDelta);\n    if (delta === null && core !== null && door !== null) delta = door - core;\n    const lines = [];\n    lines.push(\"Nhiệt lõi: \" + (core === null ? \"không đọc được\" : fmtC(core)));\n    lines.push(\"Nhiệt cửa: \" + (door === null ? (data.doorSensorOk === false ? \"mất cảm biến\" : \"không rõ\") : fmtC(door)) +\n        (delta === null ? \"\" : \" (Δ \" + (delta >= 0 ? \"+\" : \"\") + delta.toFixed(1) + \" °C)\"));\n    const open = isOpen(data.doorLeft) || isOpen(data.doorRight) || isOpen(data.doorStatus) || isOpen(data.door);\n    lines.push(\"Cửa: \" + (open ? \"MỞ\" : \"ĐÓNG\"));\n    lines.push(\"Cảnh báo: \" + esc(data.alarm || data.alert || \"?\") + (data.alarm_acknowledged ? \" (đã ACK, còi tắt)\" : \"\"));\n    lines.push(\"Máy nén: \" + esc(data.cooling || \"?\") + \" | Còi: \" + esc(data.buzzer || \"?\"));\n    if (data.thresholds) {\n        lines.push(\"Ngưỡng: quá nhiệt > \" + esc(th.tempHigh) + \" °C, gioăng Δ > \" + esc(th.sealDelta) +\n            \" °C trong \" + esc(th.sealLeakSec) + \" s, cửa mở > \" + esc(th.doorOpenSec) + \" s\");\n    }\n    if (data.dataSource === \"3d\") {\n        lines.push(\"Nguồn: mạch đang phản chiếu trang 3D\");\n    }\n    return lines;\n}\n// ---- Xu ly ket qua getUpdates va lenh Telegram ----\n// Output 1: lenh MQTT topic control. Output 2: tra loi sendMessage.\nflow.set(\"tgBusy\", false);\nconst cfg = tgConfig();\nif (!cfg.ok) return null;\n\nconst phase = msg.tgPhase;\nconst body = msg.payload;\nif (msg.statusCode !== 200 || !body || typeof body !== \"object\" || body.ok !== true) {\n    const detail = (body && body.description) || (typeof body === \"string\" ? body.replace(cfg.token, \"***\") : \"\") || msg.statusCode || \"loi mang\";\n    const hint = (msg.statusCode === 401 || msg.statusCode === 404) ? \"Token sai? \" : \"\";\n    node.status({ fill: \"red\", shape: \"dot\", text: hint + String(detail).slice(0, 50) });\n    const lastWarn = flow.get(\"tgWarnAt\") || 0;\n    if (Date.now() - lastWarn > 60000) {\n        flow.set(\"tgWarnAt\", Date.now());\n        node.warn(\"Telegram \" + phase + \" loi: \" + hint + String(detail).slice(0, 200));\n    }\n    return null;\n}\n\nif (phase === \"webhook\") {\n    flow.set(\"tgPhase\", \"skip\");\n    node.status({ fill: \"blue\", shape: \"ring\", text: \"da xoa webhook\" });\n    return null;\n}\n\nconst updates = Array.isArray(body.result) ? body.result : [];\nif (phase === \"skip\") {\n    let off = 0;\n    updates.forEach((u) => { off = Math.max(off, u.update_id + 1); });\n    flow.set(\"tgOffset\", off);\n    flow.set(\"tgPhase\", \"poll\");\n    node.status({ fill: \"green\", shape: \"dot\", text: \"san sang nhan lenh\" });\n    return null;\n}\n\nconst RANGES = {\n    tempHigh: { min: 1, max: 15, label: \"ngưỡng quá nhiệt\", unit: \" °C\", int: false },\n    sealDelta: { min: 0.5, max: 15, label: \"ngưỡng chênh lệch gioăng\", unit: \" °C\", int: false },\n    doorOpenSec: { min: 5, max: 600, label: \"thời gian cửa mở tối đa\", unit: \" giây\", int: true },\n    sealLeakSec: { min: 5, max: 1800, label: \"thời gian chờ báo hở gioăng\", unit: \" giây\", int: true }\n};\nconst SET_CMDS = { \"/setnguong\": \"tempHigh\", \"/setgioang\": \"sealDelta\", \"/setcua\": \"doorOpenSec\", \"/setthoigian\": \"sealLeakSec\" };\nconst HELP = [\n    \"<b>Bot tủ mát nhóm 2</b>\",\n    \"/status – trạng thái hiện tại\",\n    \"/ack – tắt còi (đèn đỏ vẫn sáng đến khi hết sự cố)\",\n    \"/reset – cho còi kêu lại nếu sự cố còn\",\n    \"/setnguong &lt;số&gt; – ngưỡng quá nhiệt, 1–15 °C (vd /setnguong 6.5)\",\n    \"/setgioang &lt;số&gt; – chênh lệch cửa − lõi báo hở gioăng, 0.5–15 °C\",\n    \"/setcua &lt;giây&gt; – cửa mở quá bao lâu thì báo, 5–600\",\n    \"/setthoigian &lt;giây&gt; – chênh lệch kéo dài bao lâu thì báo hở gioăng, 5–1800\",\n    \"/help – danh sách lệnh\"\n].join(\"\\n\");\n\nlet offset = flow.get(\"tgOffset\") || 0;\nconst ctrl = [];\nconst replies = [];\nfor (const u of updates) {\n    offset = Math.max(offset, u.update_id + 1);\n    const m = u.message;\n    if (!m || typeof m.text !== \"string\" || !m.chat) continue;\n    if (String(m.chat.id) !== cfg.chatId) {\n        node.warn(\"Bo qua lenh tu chat la: \" + m.chat.id);\n        continue;\n    }\n    const parts = m.text.trim().split(/\\s+/);\n    const cmd = parts[0].split(\"@\")[0].toLowerCase();\n    const arg = parts[1];\n\n    if (cmd === \"/start\" || cmd === \"/help\") {\n        replies.push(tgSend(cfg, HELP));\n    } else if (cmd === \"/status\") {\n        const data = flow.get(\"tgLatest\");\n        const at = flow.get(\"tgLatestAt\");\n        if (!data) {\n            replies.push(tgSend(cfg, \"Chưa nhận được bản tin nào từ mạch Wokwi. Hãy chạy mô phỏng.\"));\n        } else {\n            const lines = [\"<b>📊 TRẠNG THÁI TỦ MÁT</b>\"].concat(describe(data));\n            if (flow.get(\"tgLatestRetained\")) {\n                lines.push(\"Dữ liệu: bản tin lưu trên broker (retained), có thể đã cũ\");\n            } else {\n                const age = Math.round((Date.now() - at) / 1000);\n                lines.push(\"Dữ liệu cách đây \" + age + \" giây\" + (age > 30 ? \" ⚠️ mạch có thể đã dừng\" : \"\"));\n            }\n            replies.push(tgSend(cfg, lines.join(\"\\n\")));\n        }\n    } else if (cmd === \"/ack\") {\n        ctrl.push({ payload: \"ACK\" });\n        replies.push(tgSend(cfg, \"🔕 Đã gửi ACK. Còi sẽ tắt, đèn đỏ vẫn sáng đến khi hết sự cố.\"));\n    } else if (cmd === \"/reset\") {\n        ctrl.push({ payload: \"RESET_ACK\" });\n        replies.push(tgSend(cfg, \"🔔 Đã gửi RESET_ACK. Còi kêu lại nếu sự cố còn.\"));\n    } else if (SET_CMDS[cmd]) {\n        const field = SET_CMDS[cmd];\n        const r = RANGES[field];\n        let v = arg === undefined ? NaN : Number(String(arg).replace(\",\", \".\"));\n        if (!Number.isNaN(v) && r.int) v = Math.round(v);\n        if (Number.isNaN(v) || v < r.min || v > r.max) {\n            replies.push(tgSend(cfg, \"Giá trị không hợp lệ. Dùng: <code>\" + cmd + \" &lt;số&gt;</code>, khoảng \" + r.min + \"–\" + r.max + r.unit + \".\"));\n        } else {\n            if (!r.int) v = Math.round(v * 10) / 10;\n            const setCmd = { cmd: \"SET\", by: \"telegram\" };\n            setCmd[field] = v;\n            ctrl.push({ payload: JSON.stringify(setCmd) });\n            flow.set(\"tgPending\", { field: field, value: v, label: r.label, unit: r.unit, at: Date.now() });\n            replies.push(tgSend(cfg, \"📤 Đã gửi \" + esc(r.label) + \" = <b>\" + v + \"</b>\" + esc(r.unit) + \". Đang chờ mạch xác nhận...\"));\n        }\n    } else if (cmd.startsWith(\"/\")) {\n        replies.push(tgSend(cfg, \"Không hiểu lệnh <code>\" + esc(cmd) + \"</code>. Gõ /help để xem danh sách.\"));\n    }\n}\nflow.set(\"tgOffset\", offset);\nnode.status({ fill: \"green\", shape: \"dot\", text: \"offset \" + offset + (updates.length ? \" | \" + updates.length + \" lenh moi\" : \"\") });\nreturn [ctrl.length ? ctrl : null, replies.length ? replies : null];\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 740,
+        "y": 460,
+        "wires": [
+            [
+                "tg_mqtt_ctrl",
+                "tg_debug_ctrl"
+            ],
+            [
+                "tg_http"
+            ]
+        ]
+    },
+    {
+        "id": "tg_mqtt_ctrl",
+        "type": "mqtt out",
+        "z": "tg_tab",
+        "name": "Lenh toi mach",
+        "topic": "iot/smartfridge/esp32/control",
+        "qos": "0",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "tg_broker",
+        "x": 980,
+        "y": 440,
+        "wires": []
+    },
+    {
+        "id": "tg_debug_ctrl",
+        "type": "debug",
+        "z": "tg_tab",
+        "name": "Lenh da gui",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 970,
+        "y": 480,
+        "wires": []
+    }
+]

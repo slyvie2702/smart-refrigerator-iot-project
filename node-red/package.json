@@ -1,0 +1,10 @@
+{
+  "name": "n02-tumat-nodered",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cac node bo tro cho flow tu mat nhom N02 (cai vao thu muc userDir cua Node-RED)",
+  "dependencies": {
+    "@flowfuse/node-red-dashboard": "^1.37.0",
+    "node-red-node-sqlite": "^2.0.1"
+  }
+}
