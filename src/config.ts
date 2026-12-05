@@ -30,12 +30,12 @@ export interface Thresholds {
   sealLeakSec: number;
 }
 
-// Giống giá trị mặc định trong firmware (main.cpp)
+// Giá trị mặc định tối ưu cho demo 3D + Node-RED (có thể đổi bằng lệnh SET / Telegram)
 export const DEFAULT_THRESHOLDS: Thresholds = {
   tempHigh: 7,
   sealDelta: 3,
   doorOpenSec: 15,
-  sealLeakSec: 120
+  sealLeakSec: 20
 };
 
 // Giới hạn khớp firmware (TEMP_HIGH_MIN/MAX, SEAL_DELTA_MIN/MAX, DOOR_OPEN_SEC_MIN/MAX, SEAL_LEAK_SEC_MIN/MAX)

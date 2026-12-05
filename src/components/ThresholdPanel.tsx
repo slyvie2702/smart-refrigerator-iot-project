@@ -9,7 +9,7 @@ interface CmdStatus {
 
 interface ThresholdPanelProps {
   thresholds: Thresholds;
-  thresholdsFrom: 'default' | 'wokwi';
+  thresholdsFrom: 'default' | 'wokwi' | 'local';
   thresholdsAt: number;
   cmdStatus: CmdStatus | null;
   mqttConnected: boolean;
@@ -134,7 +134,11 @@ const ThresholdPanel: React.FC<ThresholdPanelProps> = ({
           <span>Ngưỡng hiện tại & điều khiển từ xa</span>
         </div>
         <span className="text-[10px] font-mono text-zinc-500" title={thresholdsAt ? timeStr(thresholdsAt) : ''}>
-          {thresholdsFrom === 'wokwi' ? `từ mạch Wokwi lúc ${timeStr(thresholdsAt)}` : 'mặc định (chưa nhận từ mạch)'}
+          {thresholdsFrom === 'wokwi'
+            ? `từ mạch Wokwi lúc ${timeStr(thresholdsAt)}`
+            : thresholdsFrom === 'local'
+            ? `cập nhật 3D lúc ${timeStr(thresholdsAt)}`
+            : 'mặc định (giả lập 3D)'}
         </span>
       </div>
 
@@ -251,18 +255,18 @@ const ThresholdPanel: React.FC<ThresholdPanelProps> = ({
 
       <div className="mt-2.5 text-[10.5px] font-mono text-zinc-500 space-y-0.5">
         <div>
-          Topic: <span className="text-zinc-400">{controlTopic}</span> · MQTT {mqttConnected ? 'OK' : 'chưa kết nối'} · mạch{' '}
-          {wokwiOnline ? 'online' : 'offline'}
+          Topic: <span className="text-zinc-400">{controlTopic}</span> · MQTT {mqttConnected ? 'OK' : 'chưa kết nối'} ·{' '}
+          {wokwiOnline ? 'mạch Wokwi online' : 'chế độ 3D + Node-RED'}
         </div>
         {lastSent && (
           <div data-testid="last-sent">
             Đã gửi {timeStr(lastSent.at)}: <span className="text-zinc-300">{lastSent.text}</span>
-            {pending && <span className="text-amber-400"> – chờ mạch xác nhận…</span>}
+            {pending && <span className="text-amber-400"> – đang áp dụng…</span>}
           </div>
         )}
         {cmdStatus && (
           <div data-testid="cmd-status">
-            Mạch trả lời {timeStr(cmdStatus.at)}:{' '}
+            Phản hồi {timeStr(cmdStatus.at)}:{' '}
             <span className={cmdStatus.text.includes('ERR') ? 'text-red-400 font-bold' : 'text-emerald-400 font-bold'}>
               {cmdStatus.text}
             </span>

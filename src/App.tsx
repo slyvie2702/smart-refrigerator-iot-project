@@ -357,15 +357,18 @@ export default function App() {
   // Đóng gói & gửi bản tin telemetry hiện tại lên MQTT (dùng chung cho chu kỳ 2s và gửi ngay khi người dùng thao tác)
   const publishTelemetryNow = useCallback((logWhenSimulated: boolean = false) => {
     const updated = useFridgeStore.getState();
-    const payloadObj = {
+    const payloadObj: Record<string, unknown> = {
       device: WEB_DEVICE_ID,
       source: WEB_SOURCE,
+      dataSource: '3d',
       clientId: updated.mqttClientId,
       editedAt: updated.lastLocalEditAt,
       temperature: updated.temperature,
       tempCore: updated.temperature,
       tempDoor: updated.tempDoor,
       tempDelta: Number((updated.tempDoor - updated.temperature).toFixed(1)),
+      coreSensorOk: true,
+      doorSensorOk: true,
       sealSuspectSec: updated.sealSuspectSec,
       humidity: updated.humidity,
       cooling: updated.cooling ? 'ON' : 'OFF',
@@ -374,28 +377,38 @@ export default function App() {
       doorOpenSeconds: updated.doorOpenSeconds,
       doorLeft: updated.doorLeftOpen ? 'OPEN' : 'CLOSED',
       doorRight: updated.doorRightOpen ? 'OPEN' : 'CLOSED',
+      alarm: updated.alarmCode,
+      alarm_acknowledged: updated.alarmAcked,
+      thresholds: updated.thresholds,
       alert:
         updated.doorTimeoutAlarm && updated.temperature > updated.thresholds.tempHigh
           ? `HIGH TEMPERATURE & DOOR OPEN > ${updated.thresholds.doorOpenSec}s`
           : updated.doorTimeoutAlarm
           ? `DOOR OPEN > ${updated.thresholds.doorOpenSec}s – CLOSE DOOR`
-          : updated.sealLeak && updated.temperature <= updated.thresholds.tempHigh
+          : updated.sealLeak && updated.temperature > updated.thresholds.tempHigh
+          ? 'HIGH TEMPERATURE & DOOR SEAL LEAK'
+          : updated.sealLeak
           ? 'DOOR SEAL LEAK – CHECK GASKET'
-          : updated.buzzer
+          : updated.alarmCode === 'COOLING_INEFFECTIVE'
           ? 'HIGH TEMPERATURE – COOLING INEFFECTIVE'
           : 'NORMAL'
     };
+    if (updated.pendingCmdStatus) {
+      payloadObj.cmdStatus = updated.pendingCmdStatus;
+    }
     const payloadStr = JSON.stringify(payloadObj);
 
     if (updated.mqttStatus === 'CONNECTED' && mqttClientRef.current) {
       try {
         mqttClientRef.current.publish(updated.mqttTopicSub, payloadStr);
         updated.addMqttLog('TX', updated.mqttTopicSub, payloadStr);
+        if (updated.pendingCmdStatus) updated.clearPendingCmdStatus();
       } catch {
         // Ignore publish error
       }
     } else if (logWhenSimulated && updated.mqttStatus === 'SIMULATED') {
       updated.addMqttLog('RX', updated.mqttTopicSub, payloadStr);
+      if (updated.pendingCmdStatus) updated.clearPendingCmdStatus();
     }
   }, []);
 
@@ -484,9 +497,21 @@ export default function App() {
     return () => clearInterval(interval);
   }, [publishTelemetryNow]);
 
-  // Xử lý mọi bản tin MQTT nhận được (telemetry Wokwi / trang 3D khác / lịch sử Node-RED)
+  // Xử lý mọi bản tin MQTT nhận được (lệnh control / telemetry / lịch sử Node-RED)
   const handleIncomingMessage = useCallback((topic: string, text: string, retained: boolean) => {
     const st = useFridgeStore.getState();
+
+    // Nhận lệnh điều khiển từ Telegram / Node-RED Dashboard / nút trên trang (ACK, RESET_ACK, DEFAULTS, JSON SET)
+    if (topic === st.mqttTopicPub) {
+      if (retained) return;
+      st.addMqttLog('RX', topic, text);
+      if (!isWokwiFresh(st.wokwiLink)) {
+        const applied = st.applyControlCommand(text);
+        if (applied) publishTelemetryNow(false);
+      }
+      return;
+    }
+
     let parsed: Record<string, unknown> | null = null;
     try {
       const obj = JSON.parse(text);
@@ -542,7 +567,7 @@ export default function App() {
     if (parsed.doorLeft === 'OPEN' || parsed.doorLeft === 'CLOSED') {
       st.setDoors(parsed.doorLeft === 'OPEN', parsed.doorRight === 'OPEN', true);
     }
-  }, []);
+  }, [publishTelemetryNow]);
 
   // Kết nối MQTT over WebSocket (tự kết nối lại mỗi 3 s nếu rớt mạng)
   const connectMqtt = useCallback(
@@ -583,8 +608,8 @@ export default function App() {
           if (!isCurrent()) return;
           const s = useFridgeStore.getState();
           s.setMqttStatus('CONNECTED');
-          s.addMqttLog('SYS', brokerUrl, `Đã kết nối MQTT Broker. Subscribe: ${topicSub}, ${s.mqttTopicHistory}`);
-          client.subscribe([topicSub, s.mqttTopicHistory]);
+          s.addMqttLog('SYS', brokerUrl, `Đã kết nối MQTT Broker. Subscribe: ${topicSub}, ${topicPub}, ${s.mqttTopicHistory}`);
+          client.subscribe([topicSub, topicPub, s.mqttTopicHistory]);
         });
         client.on('reconnect', () => {
           if (!isCurrent()) return;

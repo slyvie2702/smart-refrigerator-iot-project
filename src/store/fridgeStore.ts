@@ -6,6 +6,7 @@ import {
   MQTT_TOPIC_CONTROL,
   MQTT_TOPIC_HISTORY,
   MQTT_TOPIC_TELEMETRY,
+  THRESHOLD_LIMITS,
   Thresholds,
   WOKWI_FRESH_MS
 } from '../config';
@@ -74,6 +75,24 @@ export function computeIoTState(temp: number, tempHigh: number = DEFAULT_THRESHO
   }
 }
 
+export function computeAlarmCode(
+  temp: number,
+  tempHigh: number,
+  doorTimeout: boolean,
+  sealLeak: boolean
+): 'NONE' | 'COOLING_INEFFECTIVE' | 'DOOR_OPEN_TOO_LONG' | 'DOOR_SEAL_LEAK' {
+  if (Number(temp.toFixed(2)) > Number(tempHigh.toFixed(1))) {
+    return 'COOLING_INEFFECTIVE';
+  }
+  if (doorTimeout) {
+    return 'DOOR_OPEN_TOO_LONG';
+  }
+  if (sealLeak) {
+    return 'DOOR_SEAL_LEAK';
+  }
+  return 'NONE';
+}
+
 // Trạng thái mạch Wokwi nhận được qua MQTT (source:"wokwi")
 export interface WokwiLink {
   at: number;
@@ -108,10 +127,13 @@ interface SmartFridgeStore {
   doorTimeoutAlarm: boolean;
   cooling: boolean;
   buzzer: boolean;
+  alarmCode: 'NONE' | 'COOLING_INEFFECTIVE' | 'DOOR_OPEN_TOO_LONG' | 'DOOR_SEAL_LEAK';
+  alarmAcked: boolean;
+  pendingCmdStatus: string;
   zone: 'FREEZE_STOP' | 'OPTIMAL_COOL' | 'HIGH_TEMP_ALARM';
   statusLabel: string;
   thresholds: Thresholds;
-  thresholdsFrom: 'default' | 'wokwi';
+  thresholdsFrom: 'default' | 'wokwi' | 'local';
   thresholdsAt: number;
   sealFaultSim: boolean;
   sealSuspectSec: number;
@@ -148,6 +170,8 @@ interface SmartFridgeStore {
   triggerDoorTimeoutTest: () => void;
   setSealFaultSim: (enabled: boolean) => void;
   applyWokwiTelemetry: (data: Record<string, unknown>, retained: boolean) => void;
+  applyControlCommand: (raw: string) => boolean;
+  clearPendingCmdStatus: () => void;
   setRemoteHistory: (payload: HistoryPayload, source: HistorySource) => void;
   setAudioAllowed: (allowed: boolean) => void;
   setAutoPhysics: (enabled: boolean) => void;
@@ -188,10 +212,27 @@ const generateInitialHistory = (): TelemetryPoint[] => {
 type FridgeState = SmartFridgeStore;
 
 // Buzzer hiệu lực: khi mạch Wokwi đang online thì nghe theo mạch (đã tính ACK),
-// ngược lại tính tại trang: quá nhiệt || cửa mở quá lâu || gioăng hở.
-const effectiveBuzzer = (s: FridgeState, temp: number, doorTimeout: boolean, sealLeak: boolean): boolean => {
+// ngược lại tính trực tiếp tại giả lập 3D (có hỗ trợ ACK / RESET_ACK).
+const effectiveBuzzer = (
+  s: FridgeState,
+  temp: number,
+  doorTimeout: boolean,
+  sealLeak: boolean,
+  ackedOverride?: boolean
+): boolean => {
   if (isWokwiFresh(s.wokwiLink)) return s.wokwiLink.buzzer;
-  return computeIoTState(temp, s.thresholds.tempHigh).buzzer || doorTimeout || sealLeak;
+  const acked = ackedOverride !== undefined ? ackedOverride : s.alarmAcked;
+  const raw = computeIoTState(temp, s.thresholds.tempHigh).buzzer || doorTimeout || sealLeak;
+  return raw && !acked;
+};
+
+const resolveAlarmAck = (
+  prevAlarm: string,
+  prevAcked: boolean,
+  nextAlarm: 'NONE' | 'COOLING_INEFFECTIVE' | 'DOOR_OPEN_TOO_LONG' | 'DOOR_SEAL_LEAK'
+): boolean => {
+  if (nextAlarm === 'NONE' || nextAlarm !== prevAlarm) return false;
+  return prevAcked;
 };
 
 const effectiveSealLeak = (s: FridgeState, sealLeakLocal: boolean): boolean => {
@@ -218,6 +259,9 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
   doorTimeoutAlarm: false,
   cooling: initialEval.cooling,
   buzzer: initialEval.buzzer,
+  alarmCode: 'NONE',
+  alarmAcked: false,
+  pendingCmdStatus: '',
   zone: initialEval.zone,
   statusLabel: initialEval.statusLabel,
   thresholds: { ...DEFAULT_THRESHOLDS },
@@ -261,10 +305,14 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
     const clamped = Math.max(-8, Math.min(18, Number(temp.toFixed(1))));
     set((s) => {
       const st = computeIoTState(clamped, s.thresholds.tempHigh);
+      const alarmCode = computeAlarmCode(clamped, s.thresholds.tempHigh, s.doorTimeoutAlarm, s.sealLeak);
+      const alarmAcked = resolveAlarmAck(s.alarmCode, s.alarmAcked, alarmCode);
       return {
         temperature: clamped,
         cooling: st.cooling,
-        buzzer: effectiveBuzzer(s, clamped, s.doorTimeoutAlarm, s.sealLeak),
+        alarmCode,
+        alarmAcked,
+        buzzer: effectiveBuzzer(s, clamped, s.doorTimeoutAlarm, s.sealLeak, alarmAcked),
         zone: st.zone,
         statusLabel: st.statusLabel,
         ...(fromRemote
@@ -306,6 +354,8 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
       // Mở cửa thì không còn xét "gioăng hở" (chỉ xét khi cửa đóng)
       const sealLeakLocal = anyOpen ? false : s.sealLeakLocal;
       const sealLeak = effectiveSealLeak(s, sealLeakLocal);
+      const alarmCode = computeAlarmCode(s.temperature, s.thresholds.tempHigh, doorTimeout, sealLeak);
+      const alarmAcked = resolveAlarmAck(s.alarmCode, s.alarmAcked, alarmCode);
       return {
         doorLeftOpen: left,
         doorRightOpen: right,
@@ -314,7 +364,9 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
         sealSuspectSec: anyOpen ? 0 : s.sealSuspectSec,
         sealLeakLocal,
         sealLeak,
-        buzzer: effectiveBuzzer(s, s.temperature, doorTimeout, sealLeak),
+        alarmCode,
+        alarmAcked,
+        buzzer: effectiveBuzzer(s, s.temperature, doorTimeout, sealLeak, alarmAcked),
         ...(fromRemote
           ? {}
           : {
@@ -339,7 +391,9 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
       const sealSuspectSec = suspect ? s.sealSuspectSec + 1 : 0;
       const sealLeakLocal = suspect && sealSuspectSec >= th.sealLeakSec;
       const sealLeak = effectiveSealLeak(s, sealLeakLocal);
-      const buzzer = effectiveBuzzer(s, s.temperature, doorTimeoutAlarm, sealLeak);
+      const alarmCode = computeAlarmCode(s.temperature, th.tempHigh, doorTimeoutAlarm, sealLeak);
+      const alarmAcked = resolveAlarmAck(s.alarmCode, s.alarmAcked, alarmCode);
+      const buzzer = effectiveBuzzer(s, s.temperature, doorTimeoutAlarm, sealLeak, alarmAcked);
 
       if (
         doorOpenSeconds === s.doorOpenSeconds &&
@@ -347,20 +401,25 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
         sealSuspectSec === s.sealSuspectSec &&
         sealLeakLocal === s.sealLeakLocal &&
         sealLeak === s.sealLeak &&
+        alarmCode === s.alarmCode &&
+        alarmAcked === s.alarmAcked &&
         buzzer === s.buzzer
       ) {
         return {};
       }
-      return { doorOpenSeconds, doorTimeoutAlarm, sealSuspectSec, sealLeakLocal, sealLeak, buzzer };
+      return { doorOpenSeconds, doorTimeoutAlarm, sealSuspectSec, sealLeakLocal, sealLeak, alarmCode, alarmAcked, buzzer };
     }),
 
   triggerDoorTimeoutTest: () =>
     set((s) => {
       const tempEval = computeIoTState(s.temperature, s.thresholds.tempHigh);
+      const alarmCode = computeAlarmCode(s.temperature, s.thresholds.tempHigh, true, s.sealLeak);
       return {
         doorLeftOpen: true,
         doorOpenSeconds: s.thresholds.doorOpenSec + 1,
         doorTimeoutAlarm: true,
+        alarmCode,
+        alarmAcked: false,
         buzzer: true,
         cooling: tempEval.cooling,
         lastLocalEditAt: Date.now(),
@@ -385,7 +444,7 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
     set((s) => {
       const patch: Partial<FridgeState> = {};
       const thRaw = data.thresholds;
-      if (thRaw && typeof thRaw === 'object') {
+      if (thRaw && typeof thRaw === 'object' && (!retained || s.thresholdsFrom === 'default')) {
         const r = thRaw as Record<string, unknown>;
         patch.thresholds = {
           tempHigh: numOr(r.tempHigh, s.thresholds.tempHigh),
@@ -422,6 +481,121 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
         buzzer: effectiveBuzzer(next, next.temperature, next.doorTimeoutAlarm, sealLeak)
       };
     }),
+
+  // Xử lý lệnh điều khiển từ xa trên topic control (ACK, RESET_ACK, DEFAULTS, JSON SET)
+  // giúp giả lập 3D hoạt động trực tiếp với Node-RED & Telegram không cần Wokwi.
+  applyControlCommand: (raw: string): boolean => {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    const now = Date.now();
+
+    const applyCmdState = (
+      s: FridgeState,
+      nextThresholds: Thresholds,
+      nextAcked: boolean,
+      statusText: string,
+      thresholdsUpdated: boolean
+    ): Partial<FridgeState> => {
+      const anyOpen = s.doorLeftOpen || s.doorRightOpen;
+      const doorTimeoutAlarm = anyOpen && s.doorOpenSeconds > nextThresholds.doorOpenSec;
+      const delta = s.tempDoor - s.temperature;
+      const limit = s.sealLeakLocal ? nextThresholds.sealDelta - SEAL_HYST_C : nextThresholds.sealDelta;
+      const suspect = !anyOpen && delta > limit;
+      const sealLeakLocal = suspect && s.sealSuspectSec >= nextThresholds.sealLeakSec;
+      const sealLeak = effectiveSealLeak(s, sealLeakLocal);
+      const st = computeIoTState(s.temperature, nextThresholds.tempHigh);
+      const alarmCode = computeAlarmCode(s.temperature, nextThresholds.tempHigh, doorTimeoutAlarm, sealLeak);
+      const alarmAcked = alarmCode === 'NONE' ? false : nextAcked;
+      const buzzer = (st.buzzer || doorTimeoutAlarm || sealLeak) && !alarmAcked;
+      return {
+        thresholds: nextThresholds,
+        ...(thresholdsUpdated ? { thresholdsFrom: 'local' as const, thresholdsAt: now } : {}),
+        doorTimeoutAlarm,
+        sealLeakLocal,
+        sealLeak,
+        cooling: st.cooling,
+        zone: st.zone,
+        statusLabel: st.statusLabel,
+        alarmCode,
+        alarmAcked,
+        buzzer,
+        cmdStatus: { text: statusText, at: now },
+        pendingCmdStatus: statusText
+      };
+    };
+
+    const upper = trimmed.toUpperCase();
+    if (upper === 'ACK') {
+      set((s) => applyCmdState(s, s.thresholds, true, 'ACK_OK', false));
+      return true;
+    }
+    if (upper === 'RESET_ACK') {
+      set((s) => applyCmdState(s, s.thresholds, false, 'RESET_ACK_OK', false));
+      return true;
+    }
+    if (upper === 'DEFAULTS') {
+      set((s) => applyCmdState(s, { ...DEFAULT_THRESHOLDS }, s.alarmAcked, 'DEFAULTS_OK', true));
+      return true;
+    }
+    if (upper === 'GET') {
+      return true;
+    }
+
+    if (trimmed.startsWith('{')) {
+      let obj: Record<string, unknown> | null = null;
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          obj = parsed as Record<string, unknown>;
+        }
+      } catch {
+        return false;
+      }
+      if (!obj) return false;
+      const cmd = String(obj.cmd || obj.command || '').trim().toUpperCase();
+      if (cmd === 'ACK') {
+        set((s) => applyCmdState(s, s.thresholds, true, 'ACK_OK', false));
+        return true;
+      }
+      if (cmd === 'RESET_ACK') {
+        set((s) => applyCmdState(s, s.thresholds, false, 'RESET_ACK_OK', false));
+        return true;
+      }
+      if (cmd === 'DEFAULTS') {
+        set((s) => applyCmdState(s, { ...DEFAULT_THRESHOLDS }, s.alarmAcked, 'DEFAULTS_OK', true));
+        return true;
+      }
+      if (cmd === 'SET') {
+        let handled = true;
+        set((s) => {
+          const next: Thresholds = { ...s.thresholds };
+          let changed = 0;
+          const fields: (keyof Thresholds)[] = ['tempHigh', 'sealDelta', 'doorOpenSec', 'sealLeakSec'];
+          for (const key of fields) {
+            if (obj![key] === undefined || obj![key] === null) continue;
+            const v = Number(obj![key]);
+            const lim = THRESHOLD_LIMITS[key];
+            if (!Number.isFinite(v) || v < lim.min || v > lim.max) {
+              const errText = `SET_ERR ${key} ${lim.min}..${lim.max}`;
+              return { cmdStatus: { text: errText, at: now }, pendingCmdStatus: errText };
+            }
+            const isInt = key === 'doorOpenSec' || key === 'sealLeakSec';
+            next[key] = isInt ? Math.round(v) : Math.round(v * 10) / 10;
+            changed += 1;
+          }
+          if (changed === 0) {
+            const errText = 'SET_ERR no field';
+            return { cmdStatus: { text: errText, at: now }, pendingCmdStatus: errText };
+          }
+          return applyCmdState(s, next, s.alarmAcked, 'SET_OK', true);
+        });
+        return handled;
+      }
+    }
+    return false;
+  },
+
+  clearPendingCmdStatus: () => set({ pendingCmdStatus: '' }),
 
   setRemoteHistory: (remoteHistory: HistoryPayload, historySource: HistorySource) =>
     set({ remoteHistory, historySource, historyAt: Date.now() }),
