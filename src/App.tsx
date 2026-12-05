@@ -354,6 +354,83 @@ export default function App() {
     return () => clearInterval(doorTimer);
   }, [tickDoorTimer]);
 
+  // Đóng gói & gửi bản tin telemetry hiện tại lên MQTT (dùng chung cho chu kỳ 2s và gửi ngay khi người dùng thao tác)
+  const publishTelemetryNow = useCallback((logWhenSimulated: boolean = false) => {
+    const updated = useFridgeStore.getState();
+    const payloadObj = {
+      device: WEB_DEVICE_ID,
+      source: WEB_SOURCE,
+      clientId: updated.mqttClientId,
+      temperature: updated.temperature,
+      tempCore: updated.temperature,
+      tempDoor: updated.tempDoor,
+      tempDelta: Number((updated.tempDoor - updated.temperature).toFixed(1)),
+      sealSuspectSec: updated.sealSuspectSec,
+      humidity: updated.humidity,
+      cooling: updated.cooling ? 'ON' : 'OFF',
+      buzzer: updated.buzzer ? 'ON' : 'OFF',
+      doorStatus: updated.doorLeftOpen || updated.doorRightOpen ? 'OPEN' : 'CLOSED',
+      doorOpenSeconds: updated.doorOpenSeconds,
+      doorLeft: updated.doorLeftOpen ? 'OPEN' : 'CLOSED',
+      doorRight: updated.doorRightOpen ? 'OPEN' : 'CLOSED',
+      alert:
+        updated.doorTimeoutAlarm && updated.temperature > updated.thresholds.tempHigh
+          ? `HIGH TEMPERATURE & DOOR OPEN > ${updated.thresholds.doorOpenSec}s`
+          : updated.doorTimeoutAlarm
+          ? `DOOR OPEN > ${updated.thresholds.doorOpenSec}s – CLOSE DOOR`
+          : updated.sealLeak && updated.temperature <= updated.thresholds.tempHigh
+          ? 'DOOR SEAL LEAK – CHECK GASKET'
+          : updated.buzzer
+          ? 'HIGH TEMPERATURE – COOLING INEFFECTIVE'
+          : 'NORMAL'
+    };
+    const payloadStr = JSON.stringify(payloadObj);
+
+    if (updated.mqttStatus === 'CONNECTED' && mqttClientRef.current) {
+      try {
+        mqttClientRef.current.publish(updated.mqttTopicSub, payloadStr);
+        updated.addMqttLog('TX', updated.mqttTopicSub, payloadStr);
+      } catch {
+        // Ignore publish error
+      }
+    } else if (logWhenSimulated && updated.mqttStatus === 'SIMULATED') {
+      updated.addMqttLog('RX', updated.mqttTopicSub, payloadStr);
+    }
+  }, []);
+
+  // Gửi MQTT ngay khi người dùng bấm mở/đóng cửa (0ms) hoặc kéo thanh trượt (debounce 120ms)
+  useEffect(() => {
+    let sliderTimer: ReturnType<typeof setTimeout> | null = null;
+    let prevControl = useFridgeStore.getState().localControlVersion;
+    let prevDoor = useFridgeStore.getState().localDoorVersion;
+
+    const unsub = useFridgeStore.subscribe((state) => {
+      if (state.localDoorVersion !== prevDoor) {
+        prevDoor = state.localDoorVersion;
+        prevControl = state.localControlVersion;
+        if (sliderTimer) {
+          clearTimeout(sliderTimer);
+          sliderTimer = null;
+        }
+        publishTelemetryNow(false);
+        return;
+      }
+      if (state.localControlVersion !== prevControl) {
+        prevControl = state.localControlVersion;
+        if (sliderTimer) clearTimeout(sliderTimer);
+        sliderTimer = setTimeout(() => {
+          sliderTimer = null;
+          publishTelemetryNow(false);
+        }, 120);
+      }
+    });
+
+    return () => {
+      unsub();
+      if (sliderTimer) clearTimeout(sliderTimer);
+    };
+  }, [publishTelemetryNow]);
+
   // Thermal Physics & Telemetry Sampling Interval (Every 2 seconds)
   useEffect(() => {
     const interval = setInterval(() => {
@@ -376,7 +453,7 @@ export default function App() {
           nextTemp = st.temperature + 0.15;
         }
         nextTemp = Number(nextTemp.toFixed(1));
-        st.setTemperature(nextTemp);
+        st.setTemperature(nextTemp, true);
       }
 
       // Mô hình nhiệt độ cảm biến cửa (DS18B20 thứ 2 gắn ở gioăng cửa):
@@ -400,51 +477,11 @@ export default function App() {
 
       const updated = useFridgeStore.getState();
       updated.appendHistorySample(updated.temperature, updated.humidity);
-
-      // Build JSON Telemetry Payload matching ESP32 format
-      const payloadObj = {
-        device: WEB_DEVICE_ID,
-        source: WEB_SOURCE,
-        clientId: updated.mqttClientId,
-        temperature: updated.temperature,
-        tempCore: updated.temperature,
-        tempDoor: updated.tempDoor,
-        tempDelta: Number((updated.tempDoor - updated.temperature).toFixed(1)),
-        sealSuspectSec: updated.sealSuspectSec,
-        humidity: updated.humidity,
-        cooling: updated.cooling ? 'ON' : 'OFF',
-        buzzer: updated.buzzer ? 'ON' : 'OFF',
-        doorStatus: updated.doorLeftOpen || updated.doorRightOpen ? 'OPEN' : 'CLOSED',
-        doorOpenSeconds: updated.doorOpenSeconds,
-        doorLeft: updated.doorLeftOpen ? 'OPEN' : 'CLOSED',
-        doorRight: updated.doorRightOpen ? 'OPEN' : 'CLOSED',
-        alert:
-          updated.doorTimeoutAlarm && updated.temperature > updated.thresholds.tempHigh
-            ? `HIGH TEMPERATURE & DOOR OPEN > ${updated.thresholds.doorOpenSec}s`
-            : updated.doorTimeoutAlarm
-            ? `DOOR OPEN > ${updated.thresholds.doorOpenSec}s – CLOSE DOOR`
-            : updated.sealLeak && updated.temperature <= updated.thresholds.tempHigh
-            ? 'DOOR SEAL LEAK – CHECK GASKET'
-            : updated.buzzer
-            ? 'HIGH TEMPERATURE – COOLING INEFFECTIVE'
-            : 'NORMAL'
-      };
-      const payloadStr = JSON.stringify(payloadObj);
-
-      if (updated.mqttStatus === 'CONNECTED' && mqttClientRef.current) {
-        try {
-          mqttClientRef.current.publish(updated.mqttTopicSub, payloadStr);
-          updated.addMqttLog('TX', updated.mqttTopicSub, payloadStr);
-        } catch {
-          // Ignore publish error
-        }
-      } else if (updated.mqttStatus === 'SIMULATED') {
-        updated.addMqttLog('RX', updated.mqttTopicSub, payloadStr);
-      }
+      publishTelemetryNow(true);
     }, 2000);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [publishTelemetryNow]);
 
   // Xử lý mọi bản tin MQTT nhận được (telemetry Wokwi / trang 3D khác / lịch sử Node-RED)
   const handleIncomingMessage = useCallback((topic: string, text: string, retained: boolean) => {
@@ -476,14 +513,20 @@ export default function App() {
     // Bản tin retained là trạng thái cũ (có thể từ hàng giờ trước) -> chỉ lấy ngưỡng, không áp vào mô phỏng
     if (retained) return;
 
+    // Nếu bản tin từ Wokwi chỉ đang phản hồi (mirror) lại dữ liệu 3D, hoặc người dùng vừa thao tác cục bộ
+    // trong 3.5 giây qua -> không ghi đè ngược cửa/nhiệt độ để tránh hiện tượng bấm mở cửa bị giật đóng lại.
+    const isWokwiMirroring3d = isWokwi && parsed.dataSource === '3d';
+    const recentlyEditedLocally = Date.now() - st.lastLocalEditAt < 3500;
+    if (isWokwiMirroring3d || recentlyEditedLocally) return;
+
     if (typeof parsed.temperature === 'number' || typeof parsed.temperature === 'string') {
       const tVal = parseFloat(String(parsed.temperature));
       if (!Number.isNaN(tVal)) {
-        st.setTemperature(tVal);
+        st.setTemperature(tVal, true);
       }
     }
     if (typeof parsed.humidity === 'number') {
-      st.setHumidity(parsed.humidity);
+      st.setHumidity(parsed.humidity, true);
     }
     // Nhiệt cửa: lấy từ cảm biến thật trên mạch, hoặc từ một trang 3D khác
     const doorVal = parsed.tempDoor;
@@ -491,7 +534,7 @@ export default function App() {
       st.setTempDoor(doorVal);
     }
     if (parsed.doorLeft === 'OPEN' || parsed.doorLeft === 'CLOSED') {
-      st.setDoors(parsed.doorLeft === 'OPEN', parsed.doorRight === 'OPEN');
+      st.setDoors(parsed.doorLeft === 'OPEN', parsed.doorRight === 'OPEN', true);
     }
   }, []);
 

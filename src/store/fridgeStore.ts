@@ -133,14 +133,17 @@ interface SmartFridgeStore {
   mqttTopicPub: string;
   mqttTopicHistory: string;
   mqttClientId: string;
+  lastLocalEditAt: number;
+  localControlVersion: number;
+  localDoorVersion: number;
   history: TelemetryPoint[];
   mqttLogs: MqttLogMessage[];
-  setTemperature: (temp: number) => void;
+  setTemperature: (temp: number, fromRemote?: boolean) => void;
   setTempDoor: (temp: number) => void;
-  setHumidity: (hum: number) => void;
+  setHumidity: (hum: number, fromRemote?: boolean) => void;
   toggleLeftDoor: () => void;
   toggleRightDoor: () => void;
-  setDoors: (left: boolean, right: boolean) => void;
+  setDoors: (left: boolean, right: boolean, fromRemote?: boolean) => void;
   tickDoorTimer: () => void;
   triggerDoorTimeoutTest: () => void;
   setSealFaultSim: (enabled: boolean) => void;
@@ -240,6 +243,9 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
   mqttTopicPub: MQTT_TOPIC_CONTROL,
   mqttTopicHistory: MQTT_TOPIC_HISTORY,
   mqttClientId: `web_sim_${Math.random().toString(16).slice(2, 10)}`,
+  lastLocalEditAt: 0,
+  localControlVersion: 0,
+  localDoorVersion: 0,
   history: generateInitialHistory(),
   mqttLogs: [
     {
@@ -251,7 +257,7 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
     }
   ],
 
-  setTemperature: (temp: number) => {
+  setTemperature: (temp: number, fromRemote: boolean = false) => {
     const clamped = Math.max(-8, Math.min(18, Number(temp.toFixed(1))));
     set((s) => {
       const st = computeIoTState(clamped, s.thresholds.tempHigh);
@@ -260,7 +266,13 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
         cooling: st.cooling,
         buzzer: effectiveBuzzer(s, clamped, s.doorTimeoutAlarm, s.sealLeak),
         zone: st.zone,
-        statusLabel: st.statusLabel
+        statusLabel: st.statusLabel,
+        ...(fromRemote
+          ? {}
+          : {
+              lastLocalEditAt: Date.now(),
+              localControlVersion: s.localControlVersion + 1
+            })
       };
     });
   },
@@ -270,16 +282,24 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
     set({ tempDoor: clamped });
   },
 
-  setHumidity: (hum: number) => {
+  setHumidity: (hum: number, fromRemote: boolean = false) => {
     const clamped = Math.max(25, Math.min(95, Math.round(hum)));
-    set({ humidity: clamped });
+    set((s) => ({
+      humidity: clamped,
+      ...(fromRemote
+        ? {}
+        : {
+            lastLocalEditAt: Date.now(),
+            localControlVersion: s.localControlVersion + 1
+          })
+    }));
   },
 
   toggleLeftDoor: () => get().setDoors(!get().doorLeftOpen, get().doorRightOpen),
 
   toggleRightDoor: () => get().setDoors(get().doorLeftOpen, !get().doorRightOpen),
 
-  setDoors: (left: boolean, right: boolean) =>
+  setDoors: (left: boolean, right: boolean, fromRemote: boolean = false) =>
     set((s) => {
       const anyOpen = left || right;
       const doorTimeout = anyOpen ? s.doorTimeoutAlarm : false;
@@ -294,7 +314,14 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
         sealSuspectSec: anyOpen ? 0 : s.sealSuspectSec,
         sealLeakLocal,
         sealLeak,
-        buzzer: effectiveBuzzer(s, s.temperature, doorTimeout, sealLeak)
+        buzzer: effectiveBuzzer(s, s.temperature, doorTimeout, sealLeak),
+        ...(fromRemote
+          ? {}
+          : {
+              lastLocalEditAt: Date.now(),
+              localControlVersion: s.localControlVersion + 1,
+              localDoorVersion: s.localDoorVersion + 1
+            })
       };
     }),
 
@@ -335,7 +362,10 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
         doorOpenSeconds: s.thresholds.doorOpenSec + 1,
         doorTimeoutAlarm: true,
         buzzer: true,
-        cooling: tempEval.cooling
+        cooling: tempEval.cooling,
+        lastLocalEditAt: Date.now(),
+        localControlVersion: s.localControlVersion + 1,
+        localDoorVersion: s.localDoorVersion + 1
       };
     }),
 
@@ -344,7 +374,10 @@ export const useFridgeStore = create<SmartFridgeStore>((set, get) => ({
       sealFaultSim,
       // Bật giả lập gioăng hỏng thì tự đóng cửa để thấy hiệu ứng
       ...(sealFaultSim ? { doorLeftOpen: false, doorRightOpen: false, doorOpenSeconds: 0, doorTimeoutAlarm: false } : {}),
-      sealSuspectSec: sealFaultSim ? s.sealSuspectSec : 0
+      sealSuspectSec: sealFaultSim ? s.sealSuspectSec : 0,
+      lastLocalEditAt: Date.now(),
+      localControlVersion: s.localControlVersion + 1,
+      localDoorVersion: sealFaultSim ? s.localDoorVersion + 1 : s.localDoorVersion
     })),
 
   // Đọc alarm / thresholds / cmdStatus từ bản tin của mạch Wokwi
