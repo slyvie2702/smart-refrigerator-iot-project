@@ -361,6 +361,7 @@ export default function App() {
       device: WEB_DEVICE_ID,
       source: WEB_SOURCE,
       clientId: updated.mqttClientId,
+      editedAt: updated.lastLocalEditAt,
       temperature: updated.temperature,
       tempCore: updated.temperature,
       tempDoor: updated.tempDoor,
@@ -517,7 +518,12 @@ export default function App() {
     // trong 3.5 giây qua -> không ghi đè ngược cửa/nhiệt độ để tránh hiện tượng bấm mở cửa bị giật đóng lại.
     const isWokwiMirroring3d = isWokwi && parsed.dataSource === '3d';
     const recentlyEditedLocally = Date.now() - st.lastLocalEditAt < 3500;
-    if (isWokwiMirroring3d || recentlyEditedLocally) return;
+    // Nếu là bản tin từ một tab 3D khác đang mở ở chế độ chờ (chưa thao tác mới hơn tab này) -> bỏ qua
+    const isStaleOther3dTab =
+      !isWokwi &&
+      st.lastLocalEditAt > 0 &&
+      (typeof parsed.editedAt !== 'number' || parsed.editedAt <= st.lastLocalEditAt);
+    if (isWokwiMirroring3d || recentlyEditedLocally || isStaleOther3dTab) return;
 
     if (typeof parsed.temperature === 'number' || typeof parsed.temperature === 'string') {
       const tVal = parseFloat(String(parsed.temperature));
